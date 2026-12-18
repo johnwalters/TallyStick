@@ -457,7 +457,6 @@ export class AppComponent {
     if (this.selectedAccountId && !this.accounts.some(account => account.id === this.selectedAccountId)) this.selectedAccountId = '';
     if (this.bulkCategoryId && !this.setupFacade.chartAccounts().some(account => account.id === this.bulkCategoryId && !account.archived)) this.bulkCategoryId = '';
     this.pendingReviewCount = this.accounting.listTransactions({
-      accountId: this.selectedAccountId || undefined,
       states: ['PENDING'],
       pageSize: 1,
     }).total;
@@ -1584,6 +1583,7 @@ export class AppComponent {
     }
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) return;
+    (event.target as HTMLInputElement).value = '';
     const destinationAccountId = this.selectedAccountId;
     const extension = file.name.toLowerCase().split('.').pop();
     const kind = file.name.toLowerCase().includes('amazon') ? 'AMAZON' : extension === 'csv' ? 'CSV' : extension === 'qbo' || extension === 'ofx' || extension === 'qfx' ? 'QBO_OFX' : 'EXCEL';
@@ -2343,6 +2343,7 @@ export class AppComponent {
       const candidate = this.accounting.getTransaction(suggestion.transferCandidateId);
       return `Transfer candidate: ${candidate ? this.accountName(candidate.accountId) : 'another account'} — ${suggestion.rationale} Confirm the transfer instead of posting it.`;
     }
+    if (transaction.categorizationSource === 'IMPORT' && transaction.rationale) return transaction.rationale;
     if (!selectedCategoryId) return 'Choose a category before posting.';
     if (suggestion.chartAccountId === selectedCategoryId && ['RULE', 'PRIOR_MATCH'].includes(suggestion.source)) return suggestion.rationale;
     if (suggestion.chartAccountId) return `Changed from suggested category: ${this.categoryName(suggestion.chartAccountId)}.`;
@@ -2451,6 +2452,8 @@ export class AppComponent {
   get databaseOperationError(): string { return this.backupFacade.error() ?? ''; }
   get ruleImportPreview() { return this.setupFacade.ruleImportPreview(); }
   get ruleImportErrorCount(): number { return this.ruleImportPreview?.issues.filter(issue => issue.severity === 'ERROR').length ?? 0; }
+  get importedCategoryCount(): number { return this.importPreview?.rows.filter(row => row.categoryId).length ?? 0; }
+  get categoryImportIssues(): ImportRowDisposition[] { return this.importPreview?.rows.filter(row => row.categoryIssue) ?? []; }
   get rejectedImportRows(): ImportRowDisposition[] { return this.importPreview?.rows.filter(row => row.status === 'REJECTED') ?? []; }
 
   private get transactionQuerySort(): 'DATE_ASC' | 'DATE_DESC' | 'AMOUNT_ASC' | 'AMOUNT_DESC' {

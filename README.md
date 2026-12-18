@@ -107,6 +107,17 @@ by hand: `site/release-metadata.json` is the source of truth, and
 `desktop:package` owns its increment. Regular builds, tests, and smoke runs do
 not change it.
 
+## Importing categories
+
+CSV and Excel transaction files can include a `Category` column. Use an active Chart of Accounts name or a full path such as `Operating Expenses:Office Expenses`. Matching ignores case. No year prefix or rule is needed.
+
+```csv
+Date,Description,Amount,Payee,Category
+2026-08-26,Annual property premium,-994.00,State Farm,Insurance
+```
+
+The preview counts matches and identifies unknown, archived or ambiguous categories by row. Those rows enter Pending without a category if you continue. Valid file categories take precedence over rules. Leave the cell blank to use normal suggestions. You can change or clear a category before posting. Previously imported rows are unchanged.
+
 ## Local data and backups
 
 TallyStick does not require an HTTP service, bank credentials, analytics service, or cloud synchronization. Electron owns the local SQLite file and exposes a narrow typed bridge to the Angular application.

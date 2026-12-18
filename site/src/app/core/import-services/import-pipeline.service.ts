@@ -12,6 +12,7 @@ export interface ParsedImport {
 interface PreprocessedCsv {
   tableText: string;
   headerRowNumber: number;
+  rowNumbers: number[];
 }
 
 @Injectable()
@@ -52,8 +53,9 @@ export class ImportPipelineService {
     if (!fields.some(field => ['DATE', 'POSTING DATE', 'DTPOSTED'].includes(field)) || !fields.some(field => ['AMOUNT', 'SIGNED AMOUNT', 'TRNAMT', 'DEBIT', 'WITHDRAWAL', 'CREDIT', 'DEPOSIT'].includes(field))) {
       return [{ rowNumber: 1, status: 'REJECTED', code: 'MISSING_HEADER', message: 'A date and signed amount (or debit/credit) header are required.' }];
     }
-    const errors = parsed.errors.map(error => ({ rowNumber: preprocessed.headerRowNumber + (error.row ?? 0) + 1, status: 'REJECTED' as const, code: 'CSV_PARSE_ERROR', message: error.message }));
-    const rows = parsed.data.map((row, index) => this.normalizeRow(row, preprocessed.headerRowNumber + index + 1, source));
+    const rowNumber = (index: number) => preprocessed.rowNumbers[index] ?? preprocessed.headerRowNumber + index + 1;
+    const errors = parsed.errors.map(error => ({ rowNumber: rowNumber(error.row ?? 0), status: 'REJECTED' as const, code: 'CSV_PARSE_ERROR', message: error.message }));
+    const rows = parsed.data.map((row, index) => this.normalizeRow(row, rowNumber(index), source));
     return [...errors, ...rows];
   }
 
@@ -64,6 +66,8 @@ export class ImportPipelineService {
     return {
       tableText: Papa.unparse(parsedRows.slice(headerIndex)),
       headerRowNumber: headerIndex + 1,
+      rowNumbers: parsedRows.slice(headerIndex + 1).flatMap((row, index) =>
+        row.length === 1 && row[0] === '' ? [] : [headerIndex + index + 2]),
     };
   }
 
@@ -80,7 +84,7 @@ export class ImportPipelineService {
     if (!firstSheet) return [{ rowNumber: 1, status: 'REJECTED', code: 'EMPTY_FILE', message: 'The workbook has no usable sheets.' }];
     const rows = XLSX.utils.sheet_to_json<Record<string, string | number>>(firstSheet, { defval: '' });
     if (!rows.length) return [{ rowNumber: 1, status: 'REJECTED', code: 'EMPTY_FILE', message: 'The workbook has no transaction rows.' }];
-    return rows.map((row, index) => this.normalizeRow(row as Record<string, string>, index + 2, source));
+    return rows.map((row, index) => this.normalizeRow(row, Number(row['__rowNum__'] ?? index + 1) + 1, source));
   }
 
   private parseQboOfx(source: SourceInput): ImportRowDisposition[] {
@@ -119,6 +123,7 @@ export class ImportPipelineService {
     return {
       rowNumber,
       status: 'ACCEPTED',
+      categoryName: source.kind === 'CSV' || source.kind === 'EXCEL' ? normalized.get('CATEGORY') || undefined : undefined,
       transaction: {
         accountId: source.destinationAccountId,
         postingDate: date,

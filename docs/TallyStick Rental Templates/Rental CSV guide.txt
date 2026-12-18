@@ -1,0 +1,137 @@
+TALLYSTICK  /  RENTAL TRANSACTION IMPORT
+Ramona and Walla Walla  •  Reusable for any year
+
+QUICK START
+
+1. Copy Rental transactions - blank.csv and rename the copy for the property.
+2. Keep the header. Enter one transaction per row for one property and one
+   source account per file. Save as UTF-8 CSV.
+3. In TallyStick, open the property's book and select Ramona Checking or
+   Walla Walla Checking under Transactions. Use Depreciation Adjustments
+   separately for any scheduled depreciation entries.
+4. Choose file, review the category matches in the preview, then import.
+   Review Pending transactions and post the ones you have verified.
+
+CSV COLUMNS
+
+Date         Posted date in YYYY-MM-DD format, such as 2026-01-05.
+Description  Short description of the payment. No property or year prefix
+             is required when you supply a matching Category.
+Amount       Money received is positive. Money paid out is negative.
+             Use two decimals with no dollar signs or thousands separators.
+Payee        Optional. Person or organization paying you or receiving payment.
+Memo         Optional. Add a purpose, statement detail or invoice number.
+Reference    Optional. Use a bank reference or your own transaction label.
+Category     Recommended. Copy a category name below. This is the Chart of
+             Accounts category. Select the checking account in the app.
+
+A matching Category takes priority over rules. A blank cell lets TallyStick
+try its usual suggestions. Unknown or ambiguous categories need manual
+review. Matching ignores capitalization. No annual rules are required.
+
+EXAMPLE ROWS  /  Fictional amounts for illustration only
+
+Date,Description,Amount,Payee,Memo,Reference,Category
+2026-01-05,Monthly rent,1200.00,Tenant,January rent,RENT-001,Rental Income
+2026-01-08,Mortgage interest,-275.50,Lender,Interest portion only,INT-001,Mortgage Interest
+2026-01-15,Water bill,-85.25,City Water,"Water, sewer and trash",UTIL-001,Utilities
+2026-01-20,Repair leaky faucet,-95.00,Local Plumbing,,REP-001,Repairs
+
+If typing CSV by hand, wrap fields containing commas in double quotes.
+Keep the commas for empty fields, as shown in the repairs example.
+For an interest-only expense file, use just the interest amount in Amount.
+
+CATEGORY DIRECTORY
+
+RENTAL INCOME AND EXPENSES
+
+Rental Income
+    Rent received from tenants or a housing authority. Show gross rent if recording management fees separately.
+
+Advertising and Marketing
+    Rental listings, signs and advertising.
+
+Auto and Travel
+    Rental-related trips. Record the purpose in Memo.
+
+Cleaning and Maintenance
+    Turnover cleaning, yard care and routine servicing.
+
+Commissions
+    One-time leasing or tenant placement commissions.
+
+Insurance
+    Rental property or landlord policy premiums.
+
+Legal and Professional Fees
+    Legal, bookkeeping or accounting services for the rental.
+
+Management Fees
+    Property manager fees for managing the rental.
+
+Mortgage Interest
+    Interest portion shown on the mortgage statement. Exclude principal and escrow.
+
+Interest Paid
+    Other rental borrowing interest outside Mortgage Interest.
+
+Repairs
+    Work to fix an existing item, such as a leaking pipe.
+
+Supplies
+    Small items such as light bulbs, filters and cleaning products.
+
+Real Estate Taxes
+    Property tax payments to the tax authority. Keep escrow deposits separate.
+
+Utilities
+    Water, sewer, trash, electricity and gas paid by the owner.
+
+Depreciation
+    Annual amount from the property's depreciation schedule, if applicable. Use the separate Depreciation Adjustments account.
+
+HOA Dues
+    Regular homeowners association dues.
+
+Bank Fees
+    Bank charges for the rental account.
+
+Operating Expenses
+    Other rental operating costs. Describe the specific cost in Memo.
+
+Office Expenses
+    Office supplies, printing and postage for rental administration.
+
+Software and apps
+    Rental management or bookkeeping software.
+
+
+BALANCE SHEET CATEGORIES
+
+Land
+    Land portion of the property cost.
+
+Rental Building
+    Building portion of the property cost.
+
+Capital Improvements
+    Projects recorded as improvements, such as an addition.
+
+Appliances and Furniture
+    Appliances or furnishings tracked as assets.
+
+Mortgage Escrow
+    Money held by the lender for future tax or insurance payments.
+
+Mortgage Principal
+    Part of each payment that reduces the loan balance.
+
+Refundable Security Deposits
+    Deposits held for tenants and amounts returned to them.
+
+Owner Contributions
+    Personal funds put into the rental by the owner.
+
+Owner's Draw
+    Money withdrawn by the owner for personal use.
+

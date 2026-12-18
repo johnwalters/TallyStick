@@ -976,6 +976,9 @@ export class DefaultAccountingApplication implements AccountingApplication {
     const transaction = this.requireTransaction(id);
     const transfer = this.findTransferCandidates(id)[0];
     if (transfer?.confidence >= 0.9) return { source: 'TRANSFER', confidence: transfer.confidence, rationale: transfer.rationale, transferCandidateId: transfer.transaction.id };
+    if (transaction.categorizationSource === 'IMPORT') {
+      return { source: 'NONE', confidence: 0, rationale: transaction.rationale ?? 'Category supplied by the import file.' };
+    }
     if (transaction.categorizationSource === 'CLEARED') return { source: 'NONE', confidence: 0, rationale: 'The category suggestion was cleared for this Pending transaction.' };
     const rules = this.listRules().filter(rule => rule.enabled);
     for (const rule of rules) {
@@ -1191,7 +1194,9 @@ export class DefaultAccountingApplication implements AccountingApplication {
       const before = structuredClone(transaction);
       transaction.splits = [{ id: newId(), chartAccountId, amount: structuredClone(transaction.amount) }];
       const acceptsSuggestion = suggestion.chartAccountId === chartAccountId && ['RULE', 'PRIOR_MATCH'].includes(suggestion.source);
-      if (acceptsSuggestion) {
+      if (before.categorizationSource === 'IMPORT' && before.splits[0]?.chartAccountId === chartAccountId) {
+        transaction.categorizationSource = 'IMPORT';
+      } else if (acceptsSuggestion) {
         transaction.categorizationSource = suggestion.source as 'RULE' | 'PRIOR_MATCH';
         transaction.ruleId = suggestion.ruleId;
         transaction.rationale = suggestion.rationale;
@@ -1229,9 +1234,10 @@ export class DefaultAccountingApplication implements AccountingApplication {
         const suggestion = suggestions.get(transaction.id)!;
         transaction.splits = [{ id: newId(), chartAccountId, amount: structuredClone(transaction.amount) }];
         const acceptsSuggestion = suggestion.chartAccountId === chartAccountId && ['RULE', 'PRIOR_MATCH'].includes(suggestion.source);
-        transaction.categorizationSource = acceptsSuggestion ? suggestion.source as 'RULE' | 'PRIOR_MATCH' : 'MANUAL';
+        const keepsImport = before.categorizationSource === 'IMPORT' && before.splits[0]?.chartAccountId === chartAccountId;
+        transaction.categorizationSource = keepsImport ? 'IMPORT' : acceptsSuggestion ? suggestion.source as 'RULE' | 'PRIOR_MATCH' : 'MANUAL';
         transaction.ruleId = acceptsSuggestion ? suggestion.ruleId : undefined;
-        transaction.rationale = acceptsSuggestion
+        transaction.rationale = keepsImport ? before.rationale : acceptsSuggestion
           ? suggestion.rationale
           : suggestion.chartAccountId
             ? `User selected ${this.requireChartAccount(chartAccountId).name} instead of the suggested category.`
@@ -1488,11 +1494,40 @@ export class DefaultAccountingApplication implements AccountingApplication {
     });
   }
 
+  private importCategoryIndex() {
+    const key = (value: string) => value.normalize('NFC').trim().replace(/\s*[:›>]\s*/g, ':').toLowerCase();
+    const matches = new Map<string, Set<string>>();
+    for (const account of this.repository.chartAccounts.values()) {
+      if (account.archived) continue;
+      for (const name of [account.name, this.reportAccountLabel(account.name), this.chartAccountPath(account.id)]) {
+        const normalized = key(name);
+        const ids = matches.get(normalized) ?? new Set<string>();
+        ids.add(account.id);
+        matches.set(normalized, ids);
+      }
+    }
+    return (value: string) => {
+      const ids = matches.get(key(value));
+      if (ids?.size === 1) return { categoryId: [...ids][0] };
+      const reason = ids
+        ? 'matches multiple categories. Use the full path, such as Operating Expenses:Office Expenses.'
+        : 'does not match an active category. Check the spelling or add it in Chart of Accounts.';
+      return { categoryIssue: '“' + value + '” ' + reason };
+    };
+  }
+
   previewImport(source: ImportSourceInput): ImportPreview {
     const destination = this.repository.accounts.get(source.destinationAccountId);
     if (!destination) throw new AccountingError('ACCOUNT_NOT_FOUND', 'Import destination account was not found.');
     if (destination.archived) throw new AccountingError('ACCOUNT_ARCHIVED', 'Archived accounts cannot receive new imports.');
     const preview = this.importer.parse(source, this.repository.accounts.get(source.destinationAccountId)?.name ?? '');
+    const supplied = preview.rows.filter(row => row.categoryName);
+    if (supplied.length) {
+      const resolve = this.importCategoryIndex();
+      for (const row of supplied) {
+        Object.assign(row, resolve(row.categoryName!));
+      }
+    }
     this.previews.set(preview.previewToken, structuredClone(preview));
     return structuredClone(preview);
   }
@@ -1503,6 +1538,16 @@ export class DefaultAccountingApplication implements AccountingApplication {
     return this.repository.transaction(() => {
       const destination = this.repository.accounts.get(preview.batch.destinationAccountId);
       if (!destination || destination.archived) throw new AccountingError('ACCOUNT_ARCHIVED', 'The import destination is no longer active. Regenerate the preview for an active account.');
+      const supplied = preview.rows.filter(row => row.categoryName);
+      if (supplied.length) {
+        const resolve = this.importCategoryIndex();
+        for (const row of supplied) {
+          const current = resolve(row.categoryName!);
+          if (current.categoryId !== row.categoryId || current.categoryIssue !== row.categoryIssue) {
+            throw new AccountingError('IMPORT_CATEGORY_CHANGED', 'The category for row ' + row.rowNumber + ' changed. Choose the file again to refresh the preview.');
+          }
+        }
+      }
       const batch = structuredClone(preview.batch);
       batch.committedAtUtc = nowUtc();
       this.repository.batches.set(batch.id, batch);
@@ -1512,7 +1557,9 @@ export class DefaultAccountingApplication implements AccountingApplication {
           ...source,
           id: newId(),
           state: 'PENDING',
-          splits: [],
+          splits: row.categoryId ? [{ id: newId(), chartAccountId: row.categoryId, amount: structuredClone(source.amount) }] : [],
+          categorizationSource: row.categoryName ? 'IMPORT' : source.categorizationSource,
+          rationale: row.categoryIssue ?? (row.categoryName ? 'Category from file: ' + row.categoryName : undefined),
           sourceBatchId: batch.id,
           createdAtUtc: nowUtc(),
           modifiedAtUtc: nowUtc(),

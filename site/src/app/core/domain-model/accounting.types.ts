@@ -50,7 +50,7 @@ function legacyChartReportingType(accountType: AccountingAccountType): ChartAcco
   }
 }
 export type TransactionState = 'PENDING' | 'POSTED' | 'EXCLUDED' | 'MATCHED_TRANSFER';
-export type CategorizationSource = 'TRANSFER' | 'RULE' | 'PRIOR_MATCH' | 'MANUAL' | 'CLEARED' | 'NONE';
+export type CategorizationSource = 'IMPORT' | 'TRANSFER' | 'RULE' | 'PRIOR_MATCH' | 'MANUAL' | 'CLEARED' | 'NONE';
 
 export interface Money {
   readonly minorUnits: bigint;
@@ -234,6 +234,9 @@ export interface TransferMatch {
 }
 
 export interface ImportRowDisposition {
+  categoryName?: string;
+  categoryId?: Id;
+  categoryIssue?: string;
   rowNumber: number;
   status: 'ACCEPTED' | 'REJECTED' | 'SKIPPED' | 'WARNING';
   code?: string;

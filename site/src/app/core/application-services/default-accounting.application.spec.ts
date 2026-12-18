@@ -36,6 +36,66 @@ describe('DefaultAccountingApplication', () => {
     app = TestBed.inject(ACCOUNTING_APPLICATION) as DefaultAccountingApplication;
   });
 
+  for (const kind of ['CSV', 'EXCEL'] as const) {
+    it('uses the optional ' + kind + ' Category before rules and retains editable Pending splits', () => {
+      const destinationAccountId = app.listAccounts()[0].id;
+      const category = app.listChartAccounts().find(a => a.name === 'Interest Paid')!;
+      const other = app.listChartAccounts().find(a => a.name === 'Operating Expenses')!;
+      app.importRules([{ id: 'fallback', name: 'Fallback', enabled: true, priority: 1,
+        conditions: [{ field: 'DESCRIPTION', operator: 'CONTAINS', value: 'Charge' }],
+        chartAccountId: other.id, payee: 'Rule payee', suggestExclude: true }]);
+      const rows = [
+        ['Date', 'Description', 'Amount', ' category '],
+        ['2026-01-01', 'Charge A', -25, ' INTEREST PAID '],
+        ['2026-01-02', 'Charge B', -20, ''],
+        ['2026-01-03', 'Charge C', -10, 'Operating Expenses › Office Expenses:Software and apps'],
+        ['2026-01-04', 'Charge D', -5, 'Missing'],
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Transactions');
+      const content = kind === 'CSV' ? rows.map(row => row.join(',')).join('\n') : XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      const preview = app.previewImport({ kind, destinationAccountId, content, fileName: 'test.' + kind });
+      expect(preview.batch.acceptedCount).toBe(4);
+      expect(preview.rows[3].categoryIssue).toContain('Missing');
+      app.commitImport(preview.previewToken);
+      const imported = app.listTransactions({ sourceBatchId: preview.batch.id }).items.sort((a,b) => a.description.localeCompare(b.description));
+      const [a,b,c,d] = imported;
+      expect(imported.every(t => t.state === 'PENDING')).toBeTrue();
+      expect(a.splits[0].chartAccountId).toBe(category.id);
+      expect(a.splits[0].amount).toEqual(a.amount);
+      expect(app.suggestTransaction(a.id).source).toBe('NONE');
+      expect(app.suggestTransaction(b.id).ruleId).toBe('fallback');
+      expect(c.splits[0].chartAccountId).toBe(DEFAULT_SOFTWARE_APPS_ACCOUNT_ID);
+      expect(d.splits).toEqual([]);
+      expect(app.suggestTransaction(d.id).source).toBe('NONE');
+      expect(app.getProfitLoss('2026-01-01','2026-12-31','YEAR').netProfitMinor).toBe(0n);
+      expect(app.clearCategorization(c.id).splits).toEqual([]);
+      expect(app.suggestTransaction(c.id).source).toBe('NONE');
+      expect(app.categorize(c.id, other.id).splits[0].chartAccountId).toBe(other.id);
+      const posted = app.postWithCategories([{ id: a.id, chartAccountId: category.id }])[0];
+      expect(posted.categorizationSource).toBe('IMPORT');
+      expect(posted.payee).toBeUndefined();
+      expect(posted.ruleId).toBeUndefined();
+    });
+  }
+
+  it('flags ambiguous and archived categories by row and rejects stale mappings atomically', () => {
+    const repo = TestBed.inject(InMemoryAccountingRepository);
+    const account = repo.chartAccounts.get(DEFAULT_SOFTWARE_APPS_ACCOUNT_ID)!;
+    repo.chartAccounts.set('duplicate', { ...account, id: 'duplicate', parentId: undefined });
+    repo.chartAccounts.set('archived', { ...account, id: 'archived', name: 'Old', archived: true });
+    const preview = app.previewImport({ kind: 'CSV', destinationAccountId: app.listAccounts()[0].id, fileName: 'a.csv',
+      content: 'Date,Description,Amount,Category\n\n2026-02-01,First,-4,Software and apps\n2026-02-02,Second,-5,Old\n2026-02-03,Third,-6,Operating Expenses:Office Expenses:Software and apps' });
+    expect(preview.rows[0].rowNumber).toBe(3);
+    expect(preview.rows[0].categoryIssue).toContain('multiple');
+    expect(preview.rows[1].categoryIssue).toContain('active');
+    expect(preview.rows[2].categoryId).toBe(account.id);
+    repo.chartAccounts.set(account.id, { ...account, archived: true });
+    expect(() => app.commitImport(preview.previewToken)).toThrowError(/changed/);
+    expect(repo.batches.has(preview.batch.id)).toBeFalse();
+    expect(repo.transactions.size).toBe(0);
+  });
+
   it("seeds one standard Owner's Draw equity account and restores it for an existing company", () => {
     const repository = TestBed.inject(InMemoryAccountingRepository);
     expect(app.listChartAccounts().filter(item => item.id === DEFAULT_OWNER_DRAW_ACCOUNT_ID)).toEqual([

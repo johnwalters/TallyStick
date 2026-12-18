@@ -72,19 +72,31 @@
     <div>
       <p class="eyebrow">IMPORT</p>
       <h3>Upload file</h3>
-      <p>CSV, Excel, QBO/OFX/QFX, and Amazon files are previewed before anything enters Pending.</p>
+      <p>CSV, Excel, QBO/OFX/QFX, and Amazon files are previewed before anything enters Pending. CSV and Excel can include a Category column.</p>
     </div>
     <button type="button" class="file-button" [disabled]="!hasSelectedAccount" (click)="openTransactionFilePicker()">Choose file</button>
     <input #transactionFileInput class="transaction-file-input" type="file" accept=".csv,.xls,.xlsx,.qbo,.ofx,.qfx" [disabled]="!hasSelectedAccount" (change)="inspectFile($event)" aria-label="Choose statement or Amazon transaction file" />
   </section>
 
   @if (importPreview) {
-    <section class="preview-card">
+    <section class="preview-card" [class.needs-review]="categoryImportIssues.length || importPreview.batch.rejectedCount">
       <div>
         <p class="eyebrow">IMPORT PREVIEW · {{ importPreview.batch.sourceName }}</p>
         <h3>{{ importPreview.batch.acceptedCount }} accepted · {{ importPreview.batch.rejectedCount }} rejected · {{ importPreview.batch.skippedCount }} skipped</h3>
+        @if (importedCategoryCount) {
+          <small>Categories matched from file: {{ importedCategoryCount }}. You can change these in Pending.</small>
+        }
       </div>
       <button class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount">Commit to Pending</button>
+      @if (categoryImportIssues.length) {
+        <div class="rejection-details" role="alert">
+          <strong>Category review needed</strong>
+          <p>These rows will enter Pending without a category. Correct the file and preview it again, or choose a category in Pending.</p>
+          @for (row of categoryImportIssues; track $index) {
+            <p>Row {{ row.rowNumber }} · {{ row.transaction?.description }} — {{ row.categoryIssue }}</p>
+          }
+        </div>
+      }
       @if (importPreview.batch.rejectedCount) {
         <details class="rejection-details">
           <summary>View {{ importPreview.batch.rejectedCount }} rejected row{{ importPreview.batch.rejectedCount === 1 ? '' : 's' }}</summary>
@@ -109,7 +121,7 @@
       <p class="eyebrow">02 · REVIEW</p>
       <h2>Transactions</h2>
       <p class="account-context"><span>Account owner</span><strong>{{ transactionAccountOwner }}</strong>@if (selectedAccount) { <small>{{ selectedAccount.name }}</small> }</p>
-      <p class="pending-review-count"><span>Pending review</span><strong>{{ pendingReviewCount }}</strong><small>selected account scope</small></p>
+      <p class="pending-review-count" title="All accounts in this book"><strong>{{ pendingReviewCount }}</strong> {{ pendingReviewCount === 1 ? 'transaction' : 'transactions' }} awaiting review.</p>
     </div>
     <div class="register-filters">
       <label><span>Month</span><input class="transaction-month-filter" type="month" [(ngModel)]="transactionMonth" (change)="selectTransactionMonth(transactionMonth)" aria-label="Transaction month" /></label>

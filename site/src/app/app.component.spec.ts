@@ -69,13 +69,35 @@ describe('AppComponent', () => {
     expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Example Outfitters LLC');
     expect(fixture.nativeElement.querySelector('.hero')).toBeNull();
     expect([...fixture.nativeElement.querySelectorAll('button')].some((button: HTMLButtonElement) => button.textContent?.trim() === 'Refresh')).toBeFalse();
-    expect(fixture.nativeElement.querySelector('.pending-review-count')?.textContent).toContain('Pending review');
+    expect(fixture.nativeElement.querySelector('.pending-review-count')?.textContent).toBe('0 transactions awaiting review.');
     expect(fixture.componentInstance.reportGrouping).toBe('YEAR');
     expect(fixture.componentInstance.profitLossReport.grouping).toBe('YEAR');
     expect(fixture.nativeElement.querySelector('#transactions-workspace')).toBeTruthy();
     expect(fixture.nativeElement.querySelectorAll('.account-card')).toHaveSize(5);
     expect(fixture.nativeElement.querySelector('.import-strip h3')?.textContent.trim()).toBe('Upload file');
     expect(fixture.nativeElement.querySelector('#reports-workspace')).toBeNull();
+  });
+
+  it('counts pending transactions across the open book regardless of account or filters', () => {
+    const app = TestBed.inject(ACCOUNTING_APPLICATION);
+    const [first, second] = app.listAccounts();
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const label = () => fixture.nativeElement.querySelector('.pending-review-count').textContent;
+    const add = (destinationAccountId: string) => app.commitImport(app.previewImport({
+      destinationAccountId, kind: 'CSV', fileName: 'test.csv', content: 'Date,Description,Amount\n2026-01-01,Payment,-10',
+    }).previewToken);
+    add(first.id);
+    component.selectAccount(second.id);
+    fixture.detectChanges();
+    expect(label()).toBe('1 transaction awaiting review.');
+    add(second.id);
+    component.search = 'no match';
+    component.refresh();
+    fixture.detectChanges();
+    expect(component.transactions.length).toBe(0);
+    expect(label()).toBe('2 transactions awaiting review.');
   });
 
   it('shows the app build and current database schema only in Transactions', () => {
@@ -1459,6 +1481,24 @@ describe('AppComponent', () => {
     fixture.componentInstance.openTransactionFilePicker();
 
     expect(click).toHaveBeenCalled();
+  });
+
+  it('shows category issues by row and prefills the Pending picker for matched file categories', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const destinationAccountId = TestBed.inject(ACCOUNTING_APPLICATION).listAccounts()[0].id;
+    component.selectAccount(destinationAccountId);
+    component.importPreview = TestBed.inject(ImportFacade).inspect({ fileName: 'categories.csv', kind: 'CSV', destinationAccountId,
+      content: 'Date,Description,Amount,Category\n2026-01-01,Test charge,-5,Interest Paid\n2026-01-02,Second,-3,Wrong name' });
+    fixture.detectChanges();
+    const preview = fixture.nativeElement.querySelector('.preview-card');
+    expect(preview.textContent).toContain('Categories matched from file: 1');
+    expect(preview.textContent).toContain('Row 3');
+    expect(preview.textContent).toContain('Wrong name');
+    component.commitImport();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.pending-ledger').textContent).toContain('Category from file: Interest Paid');
   });
 
   it('opens the Pending transaction view after committing an accepted import', () => {

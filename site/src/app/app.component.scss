@@ -220,7 +220,9 @@ h2 { color: #17332f; font: 600 28px/1.15 Georgia, serif; letter-spacing: -.02em;
 .quiet-file-button input { display: none; }
 .primary-button { background: #17332f; }
 .primary-button:disabled, .quiet-button:disabled, .category-picker-trigger:disabled { cursor: not-allowed; opacity: .45; }
-.preview-card { background: #edf7f0; border-color: #c9dfcf; }
+.preview-card.needs-review { background: #fff8ee; border-color: #daab77; color: #80401f; }
+.preview-card.needs-review .eyebrow { color: #80401f; }
+.preview-card { flex-wrap: wrap; background: #edf7f0; border-color: #c9dfcf; }
 .preview-card .eyebrow { color: #5f8a6c; }
 .rejection-details { flex-basis: 100%; padding-top: 14px; border-top: 1px solid #c9dfcf; }
 .rejection-details summary { color: #31564b; cursor: pointer; font-size: 13px; font-weight: 800; }
@@ -245,8 +247,7 @@ h2 { color: #17332f; font: 600 28px/1.15 Georgia, serif; letter-spacing: -.02em;
 .account-context span, .register-filters label > span { color: #8a948e; font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 .account-context strong { color: #17332f; font-size: 16px; }
 .account-context small { color: #829088; }
-.pending-review-count { display: flex; align-items: baseline; gap: 8px; margin: 11px 0 0; color: #68736d; }
-.pending-review-count span, .pending-review-count small { color: #8a948e; font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.pending-review-count { font-size: 14px; margin: 11px 0 0; color: #68736d; }
 .pending-review-count strong { color: #17332f; font: 600 22px Georgia, serif; }
 .register-filters { display: grid; flex: 1; grid-template-columns: 175px 145px 145px 135px minmax(220px, 1fr); gap: 10px; align-items: end; }
 .register-filters label > span { display: block; margin-bottom: 5px; }
