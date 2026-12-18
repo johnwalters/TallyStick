@@ -111,14 +111,15 @@ not change it.
 
 TallyStick does not require an HTTP service, bank credentials, analytics service, or cloud synchronization. Electron owns the local SQLite file and exposes a narrow typed bridge to the Angular application.
 
-The **Backups** workspace can:
+### Working with multiple books
 
-1. Select a backup directory.
-2. Create and independently verify a timestamped SQLite backup.
-3. Relocate the active database after making a safety backup and validating the new copy.
-4. Restore a selected backup without modifying the backup file.
+In **Database**, choose **Select database** to open an existing TallyStick `.sqlite` file. Check the company name and path before confirming. TallyStick restarts with the selected book and remembers it for the next launch. Use **Recent databases** to switch back.
 
-Backup and restore operations use temporary files, integrity checks, foreign-key checks, and atomic activation so a failed operation leaves the current books intact.
+Switching books never opens a folder picker. If the book has no backup folder, use **Choose folder** on the Transactions reminder after startup, or select **Later** and set it up under **Database**. **Back Up Now** creates a verified, timestamped copy. On macOS, `~/Library/Application Support/tallystick/database-locations.json` stores the active path, recent books and each book’s backup folder and latest verified backup. Existing settings migrate on startup.
+
+- **Move database** makes a safety backup and copies the active book to an unused location. The original remains available for recovery. Use a folder under `Books/` or Documents. Chromium manages `databases/` inside the app profile and may clear its contents.
+- **Restore from backup** replaces the active book after confirmation and a safety backup. The selected backup stays intact.
+- If the active book is unavailable at startup, reconnect the drive and retry, locate the original, recover a verified backup into a new file, or quit. TallyStick will not initialize a blank replacement for a configured book.
 
 ## Completed Balance Sheet milestone
 

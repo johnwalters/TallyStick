@@ -32,7 +32,7 @@ assert.equal(oracle.method, 'INDIRECT');
 
 const currentSchemaVersion = Number(schemaSource.match(/CURRENT_SQLITE_SCHEMA_VERSION\s*=\s*(\d+)/)?.[1]);
 assert.equal(oracle.databaseBaseline.databaseSchemaVersion, 6, 'The Cash Flow migration baseline must record schema 6 exactly.');
-assert.equal(currentSchemaVersion, oracle.databaseBaseline.databaseSchemaVersion + 1, 'The application schema must advance the Cash Flow oracle baseline by one migration.');
+assert.equal(currentSchemaVersion, oracle.databaseBaseline.databaseSchemaVersion + 2, 'Expected the schema 7 classification and schema 8 transfer migrations after the baseline.');
 
 const expectedCounts = oracle.databaseBaseline.counts;
 assert.deepEqual(expectedCounts, {
@@ -232,4 +232,4 @@ for (const forbidden of ['john walters', 'annette', 'left shoulder', 'accounting
   assert.equal(fixtureText.includes(forbidden), false, `Cash Flow fixture contains private-looking text: ${forbidden}`);
 }
 
-console.log(`Cash Flow fixture oracle passed: ${companies.profiles.length} companies, ${oracle.scenarios.length} scenarios, schema-${currentSchemaVersion} baseline, 2025-2026 coverage; browser production acceptance gate follows.`);
+console.log(`Cash Flow fixture oracle passed: ${companies.profiles.length} companies, ${oracle.scenarios.length} scenarios, schema-6 baseline with application schema ${currentSchemaVersion}, 2025-2026 coverage; browser production acceptance gate follows.`);

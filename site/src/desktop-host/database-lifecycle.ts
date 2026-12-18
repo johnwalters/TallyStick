@@ -7,16 +7,24 @@ import { SCHEMA_8_VERSION, validateSchema8Database } from '../app/core/sqlite-ga
 
 export const DEFAULT_BACKUP_TIME_ZONE = 'UTC';
 
-export interface DatabaseLocationSettings {
-  version: 1;
-  currentDatabasePath?: string;
+interface BookSettings {
+  displayName?: string;
+  originalPath?: string;
   backupDirectory?: string;
   latestVerifiedBackupPath?: string;
   latestVerifiedBackupAtUtc?: string;
   backupTimeZone?: string;
 }
 
+interface DatabaseLocationSettings {
+  version: 2;
+  currentDatabasePath: string;
+  databases: Record<string, BookSettings>;
+}
+
 export interface DatabaseLocations {
+  recentDatabases: { path: string; name: string }[];
+  originalPath?: string;
   currentDatabasePath: string;
   backupDirectory?: string;
   latestVerifiedBackupPath?: string;
@@ -25,7 +33,7 @@ export interface DatabaseLocations {
 }
 
 export interface DatabaseFileOperationResult {
-  operation: 'BACKUP' | 'RELOCATE' | 'RESTORE';
+  operation: 'SELECT' | 'BACKUP' | 'RELOCATE' | 'RESTORE';
   path: string;
   completedAtUtc: string;
   safetyBackupPath?: string;
@@ -42,25 +50,142 @@ export class DatabaseLifecycleManager {
   ) {}
 
   async locations(): Promise<DatabaseLocations> {
-    const settings = await this.readSettings();
+    const { currentDatabasePath, databases } = await this.readSettings();
+    const book = databases[currentDatabasePath];
     return {
-      currentDatabasePath: settings.currentDatabasePath || this.defaultDatabasePath,
-      backupDirectory: settings.backupDirectory,
-      latestVerifiedBackupPath: settings.latestVerifiedBackupPath,
-      latestVerifiedBackupAtUtc: settings.latestVerifiedBackupAtUtc,
-      backupTimeZone: settings.backupTimeZone || this.defaultBackupTimeZone,
+      ...book, currentDatabasePath,
+      backupTimeZone: book.backupTimeZone || this.defaultBackupTimeZone,
+      recentDatabases: Object.entries(databases).filter(([file]) => file !== currentDatabasePath)
+        .reverse().slice(0, 10).map(([file, entry]) => ({ path: file, name: entry.displayName || path.basename(path.dirname(file)) })),
     };
   }
 
+  // Resolve aliases even when the last part of a proposed destination does not exist.
+  private async canonical(file: string): Promise<string> {
+    try { return await fs.realpath(file); }
+    catch (error) {
+      const parent = path.dirname(file);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === file) throw error;
+      return path.join(await this.canonical(parent), path.basename(file));
+    }
+  }
+
+  // A disconnected or inaccessible previous book must not prevent recovery elsewhere.
+  private async knownPath(file: string): Promise<string> {
+    try { return await this.canonical(file); }
+    catch (error) {
+      if (!['EACCES', 'EPERM', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      return path.resolve(file);
+    }
+  }
+
+  private async checkFolder(file: string): Promise<void> {
+    const profile = await this.canonical(path.dirname(this.settingsPath));
+    const relative = path.relative(profile.toLowerCase(), file.toLowerCase());
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
+    const first = relative.split(path.sep)[0];
+    if (['books', 'backups', 'migration-backups'].includes(first) || !relative.includes(path.sep) && /\.sqlite$/i.test(first)) return;
+    throw new Error('TallyStick reserves this folder for app data that may be cleared. Choose a folder in Books or Documents instead.');
+  }
+
+  private async livePath(file: string, settings: DatabaseLocationSettings): Promise<string> {
+    const target = await this.canonical(path.resolve(file));
+    await this.checkFolder(target);
+    await this.checkFolder(path.resolve(file));
+    if (!/\.sqlite$/i.test(target)) throw new Error('Choose a TallyStick .sqlite file.');
+    for (const book of Object.values(settings.databases)) {
+      if (book.backupDirectory) this.ensureOutsideBackupDirectory(target, await this.knownPath(book.backupDirectory));
+      if (book.latestVerifiedBackupPath && await this.knownPath(book.latestVerifiedBackupPath) === target) throw new Error('Use Restore from backup to recover this copy.');
+    }
+    this.ensureOutsideBackupDirectory(target, await this.canonical(this.migrationBackupDirectory()));
+    if (/^tallystick-\d{4}-\d\d-\d\d-\d{6}.*\.sqlite$/i.test(path.basename(target))) {
+      throw new Error('This looks like a backup. Use Restore from backup to keep the backup intact.');
+    }
+    for (const known of Object.keys(settings.databases)) {
+      if (await this.knownPath(known) === target) return known;
+    }
+    return path.resolve(file);
+  }
+
+  private async checkBackupFolder(directory: string, files: string[]): Promise<string> {
+    const folder = await this.canonical(path.resolve(directory));
+    await this.checkFolder(folder);
+    for (const file of files) this.ensureOutsideBackupDirectory(await this.knownPath(file), folder);
+    return folder;
+  }
+
   async setBackupDirectory(directory: string): Promise<DatabaseLocations> {
-    const resolved = path.resolve(directory);
-    await fs.mkdir(resolved, { recursive: true });
-    const stat = await fs.stat(resolved);
-    if (!stat.isDirectory()) throw new Error('The selected backup location is not a directory.');
     const settings = await this.readSettings();
-    settings.backupDirectory = resolved;
+    const resolved = await this.checkBackupFolder(directory, Object.keys(settings.databases));
+    await fs.mkdir(resolved, { recursive: true });
+    settings.databases[settings.currentDatabasePath].backupDirectory = resolved;
     await this.writeSettings(settings);
     return this.locations();
+  }
+
+  async inspect(file: string, backup = false) {
+    const settings = await this.readSettings();
+    const target = backup ? await fs.realpath(file) : await this.livePath(file, settings);
+    const stat = await fs.stat(target);
+    if (!backup && stat.nlink > 1) throw new Error('This file has multiple links. Choose an independent database file.');
+    if (!stat.isFile()) throw new Error('Choose a database file.');
+    if (!backup) await fs.access(target, fs.constants.R_OK | fs.constants.W_OK);
+    const bytes = await fs.readFile(target);
+    try { this.validateDatabase(bytes); }
+    catch (error) { throw new Error('This file could not be verified. Choose a valid TallyStick database or a verified backup. ' + (error as Error).message); }
+    const db = new this.sql.Database(bytes);
+    try {
+      const query = this.schemaVersion(bytes) >= 6 ? 'SELECT display_name FROM company_profile' : 'SELECT name FROM company';
+      const name = String(db.exec(query)[0]?.values[0]?.[0] ?? '').trim();
+      if (!name) throw new Error('The database has no company name.');
+      return { target, bytes, name };
+    } finally { db.close(); }
+  }
+
+  // Register even a first-run default path so its later disappearance cannot trigger seeding.
+  async startup() {
+    const existing = await this.loadSettings();
+    const settings = existing ?? this.initialSettings();
+    const file = settings.currentDatabasePath;
+    let bytes: Uint8Array | undefined;
+    try {
+      const book = await this.inspect(file);
+      bytes = book.bytes;
+      settings.databases[file].displayName = book.name;
+    } catch (error) {
+      if (existing || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // Only a genuinely absent default file qualifies. A dangling link is never a new book.
+      await fs.lstat(file).then(() => { throw error; }, e => { if (e.code !== 'ENOENT') throw e; });
+    }
+    await this.writeSettings(settings);
+    return { file, bytes };
+  }
+
+  async select(file: string, expected: Uint8Array) {
+    const book = await this.inspect(file);
+    if (!book.bytes.equals(expected)) throw new Error('The selected database changed. Select it again.');
+    const settings = await this.readSettings();
+    if (book.target === settings.currentDatabasePath) throw new Error('This database is already open.');
+    const entry = settings.databases[book.target] ?? {};
+    delete settings.databases[book.target];
+    settings.databases[book.target] = { ...entry, displayName: book.name };
+    settings.currentDatabasePath = book.target;
+    await this.writeSettings(settings);
+    return { operation: 'SELECT' as const, path: book.target, completedAtUtc: this.now().toISOString(), restartRequired: true };
+  }
+
+  async recoverBackup(source: string, destination: string, expected: Uint8Array): Promise<void> {
+    const book = await this.inspect(source, true);
+    if (!book.bytes.equals(expected)) throw new Error('The backup changed. Choose it again.');
+    const settings = await this.readSettings();
+    const target = await this.livePath(this.sqlitePath(destination), settings);
+    const previous = settings.databases[settings.currentDatabasePath];
+    if (target !== settings.currentDatabasePath && settings.databases[target]) throw new Error('Choose a new file for the recovered book.');
+    await this.writeVerifiedDatabase(target, book.bytes);
+    delete settings.databases[settings.currentDatabasePath];
+    settings.databases[target] = { ...previous, displayName: book.name };
+    settings.currentDatabasePath = target;
+    await this.writeSettings(settings);
   }
 
   async backup(databaseBytes: Uint8Array, reason: 'MANUAL' | 'PRE_MIGRATION' | 'PRE_RELOCATE' | 'PRE_RESTORE' = 'MANUAL'): Promise<DatabaseFileOperationResult> {
@@ -68,16 +193,18 @@ export class DatabaseLifecycleManager {
     // Schema-6 migration happens before the renderer can display settings, so
     // it must never depend on a user-selected backup directory. Keep this
     // safety copy under the host-controlled profile directory instead.
-    const backupDirectory = settings.backupDirectory
+    const book = settings.databases[settings.currentDatabasePath];
+    const backupDirectory = book.backupDirectory
       ?? (reason === 'PRE_MIGRATION' ? this.migrationBackupDirectory() : undefined);
     if (!backupDirectory) throw new Error('Choose a backup folder before creating a backup.');
     this.validateDatabase(databaseBytes);
+    await this.checkBackupFolder(backupDirectory, Object.keys(settings.databases));
     await fs.mkdir(backupDirectory, { recursive: true });
-    const targetPath = await this.availableBackupPath(backupDirectory, reason, settings.backupTimeZone || this.defaultBackupTimeZone);
+    const targetPath = await this.availableBackupPath(backupDirectory, reason, book.backupTimeZone || this.defaultBackupTimeZone);
     await this.writeVerifiedDatabase(targetPath, databaseBytes);
     const completedAtUtc = this.now().toISOString();
-    settings.latestVerifiedBackupPath = targetPath;
-    settings.latestVerifiedBackupAtUtc = completedAtUtc;
+    book.latestVerifiedBackupPath = targetPath;
+    book.latestVerifiedBackupAtUtc = completedAtUtc;
     await this.writeSettings(settings);
     return { operation: 'BACKUP', path: targetPath, completedAtUtc, restartRequired: false };
   }
@@ -85,12 +212,17 @@ export class DatabaseLifecycleManager {
   async relocate(databaseBytes: Uint8Array, targetPath: string): Promise<DatabaseFileOperationResult> {
     const locations = await this.locations();
     this.requireConfiguredBackupDirectory(locations);
-    const resolvedTarget = this.sqlitePath(targetPath);
-    this.ensureOutsideBackupDirectory(resolvedTarget, locations.backupDirectory!);
+    const before = await this.readSettings();
+    const resolvedTarget = await this.livePath(this.sqlitePath(targetPath), before);
+    if (before.databases[resolvedTarget] && resolvedTarget !== locations.currentDatabasePath) throw new Error('Choose a new file. That location belongs to another book.');
     if (resolvedTarget === path.resolve(locations.currentDatabasePath)) throw new Error('The selected location is already the current database.');
+    await fs.lstat(resolvedTarget).then(() => { throw new Error('A file already exists here. Use Select database to open it or choose a new location.'); },
+      error => { if (error.code !== 'ENOENT') throw error; });
     const safety = await this.backup(databaseBytes, 'PRE_RELOCATE');
     await this.writeVerifiedDatabase(resolvedTarget, databaseBytes);
     const settings = await this.readSettings();
+    settings.databases[resolvedTarget] = { ...settings.databases[locations.currentDatabasePath], originalPath: locations.currentDatabasePath };
+    delete settings.databases[locations.currentDatabasePath];
     settings.currentDatabasePath = resolvedTarget;
     await this.writeSettings(settings);
     return {
@@ -99,14 +231,19 @@ export class DatabaseLifecycleManager {
     };
   }
 
-  async restore(currentDatabaseBytes: Uint8Array, selectedBackupPath: string): Promise<DatabaseFileOperationResult> {
+  async restore(currentDatabaseBytes: Uint8Array, selectedBackupPath: string, expected?: Uint8Array): Promise<DatabaseFileOperationResult> {
     const locations = await this.locations();
     this.requireConfiguredBackupDirectory(locations);
-    const sourcePath = path.resolve(selectedBackupPath);
+    const sourcePath = await fs.realpath(selectedBackupPath);
+    const settings = await this.readSettings();
+    for (const file of Object.keys(settings.databases)) {
+      if (sourcePath === await this.knownPath(file)) throw new Error('This is a live book. Use Select database to open it.');
+    }
     const sourceBytes = new Uint8Array(await fs.readFile(sourcePath));
+    if (expected && !Buffer.from(sourceBytes).equals(expected)) throw new Error('The backup changed. Select it again.');
     this.validateDatabase(sourceBytes);
     const safety = await this.backup(currentDatabaseBytes, 'PRE_RESTORE');
-    await this.writeVerifiedDatabase(locations.currentDatabasePath, sourceBytes);
+    await this.writeVerifiedDatabase(locations.currentDatabasePath, sourceBytes, true);
     return {
       operation: 'RESTORE', path: locations.currentDatabasePath, completedAtUtc: this.now().toISOString(),
       safetyBackupPath: safety.path, restartRequired: true,
@@ -161,14 +298,25 @@ export class DatabaseLifecycleManager {
     }
   }
 
-  private async writeVerifiedDatabase(targetPath: string, bytes: Uint8Array): Promise<void> {
+  private async writeVerifiedDatabase(targetPath: string, bytes: Uint8Array, replace = false): Promise<void> {
     const resolvedTarget = this.sqlitePath(targetPath);
     await fs.mkdir(path.dirname(resolvedTarget), { recursive: true });
     const temporaryPath = path.join(path.dirname(resolvedTarget), `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.tmp`);
     try {
-      await fs.writeFile(temporaryPath, bytes, { flag: 'wx' });
+      await fs.writeFile(temporaryPath, bytes, { flag: 'wx', mode: 0o600 });
       this.validateDatabase(new Uint8Array(await fs.readFile(temporaryPath)));
-      await fs.rename(temporaryPath, resolvedTarget);
+      if (replace) await fs.rename(temporaryPath, resolvedTarget);
+      else {
+        // Publish without replacing any existing file. Removable volumes such as exFAT
+        // may lack hard links, so use an exclusive verified copy there.
+        try { await fs.link(temporaryPath, resolvedTarget); }
+        catch (error) {
+          if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+          await fs.copyFile(temporaryPath, resolvedTarget, fs.constants.COPYFILE_EXCL);
+        }
+        await fs.rm(temporaryPath);
+        if (!(await fs.readFile(resolvedTarget)).equals(bytes)) throw new Error('The saved copy failed verification.');
+      }
     } catch (error) {
       await fs.rm(temporaryPath, { force: true });
       throw error;
@@ -202,15 +350,33 @@ export class DatabaseLifecycleManager {
     return `${year}-${month}-${day}-${hour}${minute}${second}`;
   }
 
-  private async readSettings(): Promise<DatabaseLocationSettings> {
-    try {
-      const parsed = JSON.parse(await fs.readFile(this.settingsPath, 'utf8')) as Partial<DatabaseLocationSettings>;
-      if (parsed.version !== 1) throw new Error('Unsupported database settings version.');
-      return { version: 1, ...parsed, backupTimeZone: parsed.backupTimeZone || this.defaultBackupTimeZone };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, backupTimeZone: this.defaultBackupTimeZone };
+  private initialSettings(file = this.defaultDatabasePath, book: BookSettings = {}): DatabaseLocationSettings {
+    return { version: 2, currentDatabasePath: file, databases: { [file]: book } };
+  }
+
+  private async readSettings() {
+    return await this.loadSettings() ?? this.initialSettings();
+  }
+
+  private async loadSettings(): Promise<DatabaseLocationSettings | undefined> {
+    let content: string;
+    try { content = await fs.readFile(this.settingsPath, 'utf8'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
+    const parsed = JSON.parse(content);
+    if (parsed.version === 1) {
+      const { currentDatabasePath, backupDirectory, latestVerifiedBackupPath, latestVerifiedBackupAtUtc, backupTimeZone } = parsed;
+      if (currentDatabasePath !== undefined && !path.isAbsolute(currentDatabasePath)) throw new Error('Invalid database path.');
+      return this.initialSettings(currentDatabasePath || this.defaultDatabasePath, {
+        backupDirectory, latestVerifiedBackupPath, latestVerifiedBackupAtUtc, backupTimeZone,
+      });
+    }
+    if (parsed.version !== 2 || !path.isAbsolute(parsed.currentDatabasePath) || !parsed.databases?.[parsed.currentDatabasePath]) {
+      throw new Error('Invalid database settings. Your books have not been changed.');
+    }
+    return parsed;
   }
 
   private async writeSettings(settings: DatabaseLocationSettings): Promise<void> {
@@ -239,8 +405,8 @@ export class DatabaseLifecycleManager {
   }
 
   private ensureOutsideBackupDirectory(candidate: string, backupDirectory: string): void {
-    const relative = path.relative(path.resolve(backupDirectory), candidate);
-    if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
+    const relative = path.relative(path.resolve(backupDirectory).toLowerCase(), candidate.toLowerCase());
+    if (relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
       throw new Error('The live database cannot be stored inside the backup folder.');
     }
   }

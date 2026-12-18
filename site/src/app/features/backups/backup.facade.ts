@@ -77,6 +77,10 @@ export class BackupFacade {
     return this.runOperation(() => this.application.backupDatabaseNow());
   }
 
+  async selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined> {
+    return this.runOperation(() => this.application.selectDatabase(recent));
+  }
+
   async relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined> {
     return this.runOperation(() => this.application.relocateCurrentDatabase());
   }
@@ -90,7 +94,7 @@ export class BackupFacade {
       const result = await operation();
       if (result) {
         this.lastOperation.set(result);
-        await this.loadLocations();
+        if (!result.restartRequired) await this.loadLocations();
       }
       return result;
     });

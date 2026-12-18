@@ -90,6 +90,7 @@ export interface ImportSourceInput {
 
 export interface DatabaseLocations {
   currentDatabasePath: string;
+  recentDatabases?: { path: string; name: string }[];
   backupDirectory?: string;
   latestVerifiedBackupPath?: string;
   latestVerifiedBackupAtUtc?: string;
@@ -98,7 +99,7 @@ export interface DatabaseLocations {
 }
 
 export interface DatabaseFileOperationResult {
-  operation: 'BACKUP' | 'RELOCATE' | 'RESTORE';
+  operation: 'SELECT' | 'BACKUP' | 'RELOCATE' | 'RESTORE';
   path: string;
   completedAtUtc: string;
   safetyBackupPath?: string;
@@ -197,6 +198,7 @@ export interface AccountingApplication {
   getDatabaseLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
   backupDatabaseNow(): Promise<DatabaseFileOperationResult>;
+  selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined>;
   relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined>;
   restoreDatabaseBackup(): Promise<DatabaseFileOperationResult | undefined>;
   exportReportCsv(report: ProfitLossReport, disclosure?: ReportExportDisclosure): string;

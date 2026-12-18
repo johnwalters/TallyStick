@@ -20,6 +20,7 @@ const bridge: LocalAccountingBridge = {
     getLocations: () => ipcRenderer.invoke('database-lifecycle:get-locations'),
     chooseBackupDirectory: () => ipcRenderer.invoke('database-lifecycle:choose-backup-directory'),
     backupNow: () => ipcRenderer.invoke('database-lifecycle:backup-now'),
+    selectDatabase: recent => ipcRenderer.invoke('database-lifecycle:select', recent),
     relocateCurrentDatabase: () => ipcRenderer.invoke('database-lifecycle:relocate'),
     restoreDatabaseBackup: () => ipcRenderer.invoke('database-lifecycle:restore'),
   },

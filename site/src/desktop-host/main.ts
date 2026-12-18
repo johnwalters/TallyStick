@@ -1,6 +1,7 @@
+import { chooseBook, recoverDatabase } from './book-dialogs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions } from 'electron';
 import { promises as fs } from 'node:fs';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, ftruncateSync, openSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import initSqlJs, { Database, SqlJsStatic } from 'sql.js';
@@ -63,16 +64,26 @@ const siteRoot = path.resolve(__dirname, '..', '..');
 const rendererIndexPath = path.join(__dirname, '..', 'tallystick', 'browser', 'index.html');
 const sqlJsDirectory = path.join(siteRoot, 'node_modules', 'sql.js', 'dist');
 
-async function openDatabase(requestedPath?: string): Promise<void> {
+let restarting = false;
+let initializing = false;
+
+async function openDatabase(): Promise<boolean> {
   sql ??= await initSqlJs({ locateFile: file => path.join(sqlJsDirectory, file) });
   databaseLifecycle ??= new DatabaseLifecycleManager(
     sql,
     path.join(app.getPath('userData'), 'database-locations.json'),
     path.join(app.getPath('userData'), 'tallystick.sqlite'),
   );
-  const selectedPath = requestedPath ?? (await databaseLifecycle.locations()).currentDatabasePath;
-  let bytes: Uint8Array | undefined;
-  try { bytes = new Uint8Array(await fs.readFile(selectedPath)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  let startup;
+  for (;;) {
+    try { startup = await databaseLifecycle.startup(); break; }
+    catch (error) {
+      if (desktopSmokeMode) throw error;
+      if (!await recoverDatabase(databaseLifecycle, error, dialog, path.join(app.getPath('userData'), 'tallystick.sqlite'), app.getPath('documents'))) return false;
+    }
+  }
+  const { file: selectedPath, bytes } = startup;
+  initializing = !bytes;
   if (bytes) {
     databaseLifecycle.validateDatabase(bytes);
     if (databaseLifecycle.schemaVersion(bytes) < CURRENT_SQLITE_SCHEMA_VERSION) {
@@ -86,6 +97,7 @@ async function openDatabase(requestedPath?: string): Promise<void> {
   }
   databaseStore ??= new SqliteHostStore(sql);
   databaseStore.open(bytes, selectedPath);
+  return true;
 }
 
 function requireDatabaseLifecycle(): DatabaseLifecycleManager {
@@ -100,6 +112,7 @@ function requireDatabaseBytes(): Uint8Array {
 }
 
 function scheduleRestart(): void {
+  restarting = true;
   setTimeout(() => {
     app.relaunch();
     app.exit(0);
@@ -151,7 +164,7 @@ async function runDesktopSmoke(): Promise<void> {
       const reportsWorkspaceButton = buttons.find(button => button.textContent?.trim() === 'Profit & Loss');
       const cashFlowWorkspaceButton = buttons.find(button => button.textContent?.trim() === 'Cash Flow');
       const balanceSheetWorkspaceButton = buttons.find(button => button.textContent?.trim() === 'Balance Sheet');
-      const dataWorkspaceButton = buttons.find(button => button.textContent?.trim() === 'Backups');
+      const dataWorkspaceButton = buttons.find(button => button.textContent?.trim() === 'Database');
       if (!chartWorkspaceButton || !rulesWorkspaceButton || !reportsWorkspaceButton || !cashFlowWorkspaceButton || !balanceSheetWorkspaceButton || !dataWorkspaceButton) return { ready: false };
       const addFinancialAccountButton = buttons.find(button => button.textContent?.trim() === 'Add account');
       if (!addFinancialAccountButton) return { ready: false };
@@ -301,7 +314,12 @@ ipcMain.handle('file:choose-and-read', async () => {
   return { fileName: path.basename(selectedPath), content: new Uint8Array(await fs.readFile(selectedPath)) };
 });
 
-ipcMain.handle('sqlite:open', (_event, requestedPath?: string) => openDatabase(requestedPath));
+ipcMain.handle('sqlite:open', async (_event, requestedPath?: string) => {
+  if (requestedPath && requestedPath !== (await requireDatabaseLifecycle().locations()).currentDatabasePath) {
+    throw new Error('Use Select database to open a different book.');
+  }
+  if (!databaseStore && !await openDatabase()) app.quit();
+});
 ipcMain.handle('sqlite:execute', (_event, sql: string, params: Array<string | number | null> = []) => {
   const statement = requireDatabase().prepare(sql);
   try {
@@ -313,8 +331,8 @@ ipcMain.handle('sqlite:execute', (_event, sql: string, params: Array<string | nu
 });
 ipcMain.handle('sqlite:export', async (_event, requestedPath: string) => {
   if (!databaseStore) throw new Error('SQLite database is not open.');
-  const target = requestedPath || databaseStore.requirePath();
-  await fs.writeFile(target, requireDatabase().export());
+  if (!requestedPath || restarting || changingBooks) throw new Error('Choose a new export file after database operations finish.');
+  await fs.writeFile(requestedPath, requireDatabase().export(), { flag: 'wx', mode: 0o600 });
 });
 ipcMain.on('sqlite:read-sync', event => {
   event.returnValue = databaseStore?.exportBytes();
@@ -322,8 +340,16 @@ ipcMain.on('sqlite:read-sync', event => {
 ipcMain.on('sqlite:write-sync', (event, bytes: Uint8Array) => {
   try {
     if (!databaseStore) throw new Error('SQLite database is not open.');
+    if (restarting || changingBooks) throw new Error('Wait for the database operation to finish.');
     const target = databaseStore.requirePath();
-    databaseStore.persistAndReplace(bytes, validatedBytes => writeFileSync(target, Buffer.from(validatedBytes)));
+    databaseStore.persistAndReplace(bytes, validatedBytes => {
+      const fd = openSync(target, initializing ? 'wx' : 'r+', 0o600);
+      try {
+        writeFileSync(fd, validatedBytes);
+        ftruncateSync(fd, validatedBytes.length);
+      } finally { closeSync(fd); }
+      initializing = false;
+    });
     event.returnValue = { ok: true };
   } catch (error) {
     event.returnValue = { ok: false, error: error instanceof Error ? error.message : 'Unable to write SQLite database.' };
@@ -331,7 +357,19 @@ ipcMain.on('sqlite:write-sync', (event, bytes: Uint8Array) => {
 });
 ipcMain.handle('sqlite:close', () => { databaseStore?.close(); databaseStore = undefined; });
 ipcMain.handle('database-lifecycle:get-locations', () => requireDatabaseLifecycle().locations());
-ipcMain.handle('database-lifecycle:choose-backup-directory', async () => {
+let changingBooks = false;
+async function exclusive<T>(work: () => Promise<T>): Promise<T> {
+  if (changingBooks || restarting) throw new Error('A database operation is already in progress.');
+  changingBooks = true;
+  try { return await work(); } finally { changingBooks = false; }
+}
+
+ipcMain.handle('database-lifecycle:select', (_event, recent?: string) => exclusive(async () => {
+  const result = await chooseBook(requireDatabaseLifecycle(), dialog, recent);
+  if (result) scheduleRestart();
+  return result;
+}));
+ipcMain.handle('database-lifecycle:choose-backup-directory', () => exclusive(async () => {
   const current = await requireDatabaseLifecycle().locations();
   const result = await dialog.showOpenDialog({
     title: 'Choose Accounting backup folder',
@@ -340,9 +378,9 @@ ipcMain.handle('database-lifecycle:choose-backup-directory', async () => {
   });
   if (result.canceled || !result.filePaths[0]) return undefined;
   return requireDatabaseLifecycle().setBackupDirectory(result.filePaths[0]);
-});
-ipcMain.handle('database-lifecycle:backup-now', () => requireDatabaseLifecycle().backup(requireDatabaseBytes()));
-ipcMain.handle('database-lifecycle:relocate', async () => {
+}));
+ipcMain.handle('database-lifecycle:backup-now', () => exclusive(() => requireDatabaseLifecycle().backup(requireDatabaseBytes())));
+ipcMain.handle('database-lifecycle:relocate', () => exclusive(async () => {
   const current = await requireDatabaseLifecycle().locations();
   const result = await dialog.showSaveDialog({
     title: 'Choose current Accounting database location',
@@ -355,8 +393,8 @@ ipcMain.handle('database-lifecycle:relocate', async () => {
   databaseStore?.open(bytes, operation.path);
   if (!desktopSmokeMode) scheduleRestart();
   return operation;
-});
-ipcMain.handle('database-lifecycle:restore', async () => {
+}));
+ipcMain.handle('database-lifecycle:restore', () => exclusive(async () => {
   const current = await requireDatabaseLifecycle().locations();
   const result = await dialog.showOpenDialog({
     title: 'Choose Accounting database backup to restore',
@@ -365,12 +403,20 @@ ipcMain.handle('database-lifecycle:restore', async () => {
     filters: [{ name: 'SQLite database backup', extensions: ['sqlite'] }],
   });
   if (result.canceled || !result.filePaths[0]) return undefined;
-  const operation = await requireDatabaseLifecycle().restore(requireDatabaseBytes(), result.filePaths[0]);
+  const backup = await requireDatabaseLifecycle().inspect(result.filePaths[0], true);
+  const confirm = await dialog.showMessageBox({
+    type: 'warning', message: 'Replace the current book with the backup of ' + backup.name + '?',
+    detail: 'Current database\n' + current.currentDatabasePath + '\n\nSelected backup\n' + backup.target +
+      '\n\nTallyStick will make a safety backup first and restart after restoring. To switch companies instead, cancel and use Select database.',
+    buttons: ['Restore backup', 'Cancel'], defaultId: 1, cancelId: 1,
+  });
+  if (confirm.response !== 0) return;
+  const operation = await requireDatabaseLifecycle().restore(requireDatabaseBytes(), backup.target, backup.bytes);
   const restoredBytes = new Uint8Array(await fs.readFile(operation.path));
   databaseStore?.open(restoredBytes, operation.path);
   if (!desktopSmokeMode) scheduleRestart();
   return operation;
-});
+}));
 ipcMain.handle('report-file:save', async (_event, suggestedFileName: string, bytes: Uint8Array, fileType: 'CSV' | 'XLSX' | 'HTML', requestedReportTitle?: 'Balance Sheet' | 'Statement of Cash Flows') => {
   return saveReportFile(suggestedFileName, bytes, fileType, requestedReportTitle, {
     showSaveDialog: options => dialog.showSaveDialog(options),
@@ -386,7 +432,7 @@ ipcMain.handle('report-preview:open', async (_event, title: string, html: string
   return `preview-${preview.id}`;
 });
 void app.whenReady().then(async () => {
-  await openDatabase();
+  if (!await openDatabase()) { app.quit(); return; }
   if (desktopSmokeUserData) await requireDatabaseLifecycle().setBackupDirectory(path.join(desktopSmokeUserData, 'backups'));
   installApplicationMenu();
   await createWindow();

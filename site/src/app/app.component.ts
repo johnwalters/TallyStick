@@ -1140,6 +1140,8 @@ export class AppComponent {
     };
   }
 
+  backupReminderDismissed = false;
+
   async chooseBackupDirectory(): Promise<void> {
     const locations = await this.backupFacade.chooseBackupDirectory();
     if (this.backupFacade.error()) { this.statusMessage = this.backupFacade.error()!; return; }
@@ -1152,6 +1154,13 @@ export class AppComponent {
     if (result) this.statusMessage = `Verified database backup created: ${result.path}`;
   }
 
+  async selectDatabase(recent?: string): Promise<void> {
+    const result = await this.backupFacade.selectDatabase(recent);
+    const error = this.backupFacade.error();
+    if (error) this.statusMessage = error;
+    if (result) this.statusMessage = 'Opening the selected database. Restarting…';
+  }
+
   async relocateCurrentDatabase(): Promise<void> {
     if (!window.confirm('Move the current database? A verified safety backup will be created first. The application will restart after the new database is validated.')) return;
     const result = await this.backupFacade.relocateCurrentDatabase();
@@ -1160,7 +1169,6 @@ export class AppComponent {
   }
 
   async restoreDatabaseBackup(): Promise<void> {
-    if (!window.confirm('Restore from a SQLite backup? The selected backup will be validated and left unchanged. A safety backup of the current books will be created before replacement, then the application will restart.')) return;
     const result = await this.backupFacade.restoreDatabaseBackup();
     if (this.backupFacade.error()) { this.statusMessage = this.backupFacade.error()!; return; }
     if (result) this.statusMessage = `Restored the database from a verified backup. Restarting…`;

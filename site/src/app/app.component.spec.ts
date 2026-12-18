@@ -534,7 +534,7 @@ describe('AppComponent', () => {
     const reportsTab = tabs.find(tab => tab.textContent?.trim() === 'Profit & Loss')!;
     const cashFlowTab = tabs.find(tab => tab.textContent?.trim() === 'Cash Flow')!;
     const balanceSheetTab = tabs.find(tab => tab.textContent?.trim() === 'Balance Sheet')!;
-    const dataTab = tabs.find(tab => tab.textContent?.trim() === 'Backups')!;
+    const dataTab = tabs.find(tab => tab.textContent?.trim() === 'Database')!;
     expect(tabs).toHaveSize(7);
     expect(fixture.nativeElement.querySelector('.workspace-switcher select')).toBeNull();
     expect(fixture.nativeElement.querySelector('.app-sidebar')).toBeTruthy();
@@ -1028,13 +1028,37 @@ describe('AppComponent', () => {
     expect(panel.textContent).toContain('transfer-ui');
   });
 
-  it('shows configured database locations and runs a verified desktop backup from Data & Backups', async () => {
+  it('waits for a click after startup before opening the backup folder picker', async () => {
+    const currentDatabasePath = '/books/Ramona/tallystick.sqlite';
+    const chooseBackupDirectory = jasmine.createSpy('chooseBackupDirectory').and.returnValues(
+      Promise.resolve(undefined), Promise.resolve({ currentDatabasePath, backupDirectory: '/backups/Ramona' }));
+    (globalThis as { localAccounting?: unknown }).localAccounting = {
+      databaseLifecycle: { getLocations: async () => ({ currentDatabasePath }), chooseBackupDirectory },
+    };
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const reminder = () => fixture.nativeElement.querySelector('.backup-reminder');
+    expect(chooseBackupDirectory).not.toHaveBeenCalled();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      reminder().querySelector('button').click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(chooseBackupDirectory).toHaveBeenCalledTimes(attempt);
+    }
+    expect(reminder()).toBeNull();
+  });
+
+  it('shows configured database locations and runs a verified desktop backup from Database', async () => {
     let locations = {
       currentDatabasePath: '/books/tallystick.sqlite',
+      recentDatabases: [{ name: 'Ramona', path: '/ramona/tallystick.sqlite' }],
       backupDirectory: '/backups',
       latestVerifiedBackupPath: undefined as string | undefined,
       latestVerifiedBackupAtUtc: undefined as string | undefined,
     };
+    const selectDatabase = jasmine.createSpy('selectDatabase').and.resolveTo(undefined);
     const backupNow = jasmine.createSpy('backupNow').and.callFake(async () => {
       locations = { ...locations, latestVerifiedBackupPath: '/backups/tallystick-2026-08-11-170405.sqlite', latestVerifiedBackupAtUtc: '2026-08-11T17:04:05.000Z' };
       return { operation: 'BACKUP' as const, path: locations.latestVerifiedBackupPath, completedAtUtc: locations.latestVerifiedBackupAtUtc, restartRequired: false };
@@ -1047,7 +1071,7 @@ describe('AppComponent', () => {
       databaseLifecycle: {
         getLocations: async () => locations,
         chooseBackupDirectory: async () => locations,
-        backupNow,
+        backupNow, selectDatabase,
         relocateCurrentDatabase: async () => undefined,
         restoreDatabaseBackup,
       },
@@ -1064,17 +1088,25 @@ describe('AppComponent', () => {
     const actionLabels = Array.from(workspace.querySelectorAll('button')).map(button => button.textContent?.trim());
     expect(actionLabels).toEqual(jasmine.arrayContaining(['Move database', 'Choose folder', 'Back Up Now', 'Restore from backup']));
 
-    (workspace.querySelectorAll('button')[2] as HTMLButtonElement).click();
+    const button = (label: string) => Array.from(workspace.querySelectorAll('button')).find(item => item.textContent?.trim() === label)!;
+    button('Select database').click();
+    await fixture.whenStable();
+    expect(selectDatabase).toHaveBeenCalledWith(undefined);
+    const recent = workspace.querySelector<HTMLSelectElement>('#recent-books')!;
+    recent.value = '/ramona/tallystick.sqlite';
+    recent.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    expect(selectDatabase).toHaveBeenCalledWith('/ramona/tallystick.sqlite');
+    expect(recent.value).toBe('');
+    button('Back Up Now').click();
     await fixture.whenStable();
     fixture.detectChanges();
     expect(backupNow).toHaveBeenCalled();
     expect(workspace.textContent).toContain('tallystick-2026-08-11-170405.sqlite');
     expect(fixture.componentInstance.statusMessage).toContain('Verified database backup created');
 
-    const confirm = spyOn(window, 'confirm').and.returnValue(true);
     (Array.from(workspace.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Restore from backup') as HTMLButtonElement).click();
     await fixture.whenStable();
-    expect(confirm).toHaveBeenCalled();
     expect(restoreDatabaseBackup).toHaveBeenCalled();
     expect(fixture.componentInstance.statusMessage).toContain('Restarting');
   });

@@ -1,7 +1,7 @@
 import initSqlJs, { Database } from 'sql.js';
 import { ACCOUNT_TYPE_CATALOG } from '../domain-model/account-taxonomy';
 import { getDefaultCashFlowClassification } from '../domain-model/cash-flow-classification';
-import { SQLITE_MIGRATIONS, SQLITE_V3_MIGRATIONS, SQLITE_V4_MIGRATIONS, SQLITE_V5_MIGRATIONS } from './schema';
+import { CURRENT_SCHEMA_VERSION, SQLITE_MIGRATIONS, SQLITE_V3_MIGRATIONS, SQLITE_V4_MIGRATIONS, SQLITE_V5_MIGRATIONS } from './schema';
 import { applySchema6Bootstrap } from './schema-v6-migration';
 import { migrateSchema6DatabaseTo7, SCHEMA_7_VERSION } from './schema-v7-migration';
 import { SqliteDatabaseGateway } from './sqlite-database.gateway';
@@ -78,7 +78,7 @@ describe('schema 7 Cash Flow migration', () => {
 
     const reopened = new SqliteDatabaseGateway();
     await reopened.open(database.export());
-    expect(reopened.schemaVersion()).toBe(SCHEMA_7_VERSION);
+    expect(reopened.schemaVersion()).toBe(CURRENT_SCHEMA_VERSION);
     expect(reopened.integrityCheck().valid).toBeTrue();
     expect(reopened.foreignKeyCheck().valid).toBeTrue();
     expect(reopened.execute(`SELECT cash_flow_treatment FROM chart_account_cash_flow_classification WHERE chart_account_id = ?`, ['loan-1'])[0]['cash_flow_treatment']).toBe('FINANCING');

@@ -5,6 +5,7 @@ interface DatabaseLifecycleBridge {
   getLocations(): Promise<Omit<DatabaseLocations, 'desktopAvailable'>>;
   chooseBackupDirectory(): Promise<Omit<DatabaseLocations, 'desktopAvailable'> | undefined>;
   backupNow(): Promise<DatabaseFileOperationResult>;
+  selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined>;
   relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined>;
   restoreDatabaseBackup(): Promise<DatabaseFileOperationResult | undefined>;
 }
@@ -13,6 +14,7 @@ export interface DatabaseLifecycleGateway {
   getLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
   backupNow(): Promise<DatabaseFileOperationResult>;
+  selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined>;
   relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined>;
   restoreDatabaseBackup(): Promise<DatabaseFileOperationResult | undefined>;
 }
@@ -32,6 +34,10 @@ export class DesktopDatabaseLifecycleGateway implements DatabaseLifecycleGateway
 
   async backupNow(): Promise<DatabaseFileOperationResult> {
     return this.requireBridge().backupNow();
+  }
+
+  async selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined> {
+    return this.requireBridge().selectDatabase(recent);
   }
 
   async relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined> {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chooseBook, recoverDatabase, BookDialogs } from './book-dialogs';
+import { symlink, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
@@ -399,3 +400,139 @@ test('refuses to place the live database inside the backup folder', async () => 
     );
   } finally { await rm(setup.root, { recursive: true, force: true }); }
 });
+
+function dialogs(responses: number[], files: string[], destination?: string) {
+  const messages: string[] = [];
+  const ui: BookDialogs = {
+    showMessageBox: async options => {
+      messages.push(options.message + ' ' + options.detail);
+      const response = responses.shift();
+      assert.notEqual(response, undefined);
+      return { response: response! };
+    },
+    showOpenDialog: async () => ({ filePaths: files.splice(0, 1) }),
+    showSaveDialog: async () => ({ filePath: destination }),
+    showErrorBox: (_, message) => assert.fail(message),
+  };
+  return { ui, messages };
+}
+
+test('migrates version 1, switches in place and keeps recent names and backup history per path', async () => {
+  const { root, activePath, settingsPath, backupDirectory, manager } = await fixture();
+  try {
+    const other = path.join(root, 'Ramona.sqlite');
+    const folder = path.join(root, 'Rental backups');
+    await mkdir(folder);
+    await mkdir(path.dirname(activePath));
+    const first = await databaseBytes('first');
+    const second = await databaseBytes('second');
+    await writeFile(activePath, first);
+    await writeFile(other, second);
+    const previous = path.join(backupDirectory, 'first.sqlite');
+    await writeFile(settingsPath, JSON.stringify({ version: 1, currentDatabasePath: activePath,
+      backupDirectory, latestVerifiedBackupPath: previous, latestVerifiedBackupAtUtc: '2026-01-01T00:00:00Z' }));
+    await manager.startup();
+    const unchanged = await readFile(settingsPath);
+    assert.equal(JSON.parse(unchanged.toString()).version, 2);
+    await chooseBook(manager, dialogs([1], [other]).ui);
+    await assert.rejects(manager.select(other, first), /changed/);
+    assert.deepEqual(await readFile(settingsPath), unchanged);
+    const picker = dialogs([0], [other]);
+    await chooseBook(manager, picker.ui);
+    assert.equal(picker.messages.length, 1);
+    assert.match(picker.messages[0], /Display second/);
+    const reopened = new DatabaseLifecycleManager(await sql(), settingsPath, activePath);
+    assert.equal((await reopened.startup()).file, other);
+    const locations = await reopened.locations();
+    assert.equal(locations.latestVerifiedBackupPath, undefined);
+    assert.equal(locations.backupDirectory, undefined);
+    const configured = await reopened.setBackupDirectory(folder);
+    assert.equal(path.basename(configured.backupDirectory!), 'Rental backups');
+    assert.deepEqual(locations.recentDatabases, [{ name: 'Display first', path: activePath }]);
+    const backup = await reopened.backup(second);
+    await assert.rejects(reopened.inspect(backup.path), /backup/);
+    await chooseBook(reopened, dialogs([0], []).ui, activePath);
+    assert.equal((await manager.locations()).latestVerifiedBackupPath, previous);
+    assert.equal((await manager.locations()).backupDirectory, backupDirectory);
+    await manager.select(other, second);
+    assert.equal((await manager.locations()).latestVerifiedBackupPath, backup.path);
+    await assert.rejects(manager.restore(second, activePath), /Select database/);
+    assert.deepEqual(await readFile(activePath), Buffer.from(first));
+    assert.deepEqual(await readFile(other), Buffer.from(second));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('blocks Chromium folders, aliases, backup destinations and existing files before relocation writes', async () => {
+  const { root, settingsPath, manager } = await fixture();
+  try {
+    const bytes = await databaseBytes('original');
+    const before = await readFile(settingsPath);
+    const profile = path.dirname(settingsPath);
+    const alias = path.join(root, 'alias');
+    await symlink(profile, alias);
+    for (const folder of ['databases', 'Databases', 'Local Storage', 'IndexedDB', 'Cache']) {
+      for (const base of [profile, alias]) {
+        await assert.rejects(manager.relocate(bytes, path.join(base, folder, 'Example', 'live.sqlite')), /Books or Documents/);
+      }
+    }
+    const other = path.join(root, 'other.sqlite');
+    await writeFile(other, 'untouched');
+    await assert.rejects(manager.relocate(bytes, other), /already exists/);
+    assert.equal(await readFile(other, 'utf8'), 'untouched');
+    assert.deepEqual(await readdir(profile), ['database-locations.json']);
+    assert.deepEqual(await readFile(settingsPath), before);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('allows first launch only once and never seeds a missing registered default book', async () => {
+  const { root, settingsPath, activePath, manager } = await fixture();
+  try {
+    await rm(settingsPath);
+    assert.equal((await manager.startup()).bytes, undefined);
+    const reopened = new DatabaseLifecycleManager(await sql(), settingsPath, activePath);
+    await assert.rejects(reopened.startup(), /ENOENT/);
+    await assert.rejects(readFile(activePath), /ENOENT/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+for (const mode of ['original', 'backup']) {
+  test('recovers missing folder via ' + mode + ' after retry and cancellation, retaining ledger and audit', async () => {
+    const { root, settingsPath, activePath, manager } = await fixture();
+    try {
+      const db = new (await sql()).Database(await databaseBytes('rental'));
+      db.run(`INSERT INTO financial_account(id,type,name,institution_or_entity,opening_balance_minor,opening_balance_date,
+        account_type,detail_type,classification_status,import_enabled,supported_source_kinds_json,opening_balance_source)
+        VALUES ('bank','BANK','Checking','Bank','0','2026-01-01','BANK','Checking','CONFIRMED',1,'["CSV"]','DERIVED_EQUITY');
+        INSERT INTO financial_account_cash_flow_classification VALUES ('bank','CASH','CASH_BALANCE','CONFIRMED','DEFAULT','Checking',NULL);
+        INSERT INTO transaction_record(id,account_id,posting_date,amount_minor,currency,raw_description,description,state,created_at_utc,modified_at_utc)
+        VALUES ('tx','bank','2026-01-02','12345','USD','rent','rent','PENDING','2026-01-02T00:00:00.000Z','2026-01-02T00:00:00.000Z');
+        INSERT INTO audit_event(id,timestamp_utc,operation,entity_type,entity_id) VALUES ('audit','2026-01-02T00:00:00.000Z','IMPORT','TRANSACTION','tx');`);
+      const bytes = Buffer.from(db.export());
+      db.close();
+      await mkdir(path.dirname(activePath));
+      await writeFile(activePath, bytes);
+      const missing = path.join(path.dirname(settingsPath), 'Books', 'Missing', 'live.sqlite');
+      const backup = (await manager.relocate(bytes, missing)).safetyBackupPath!;
+      await rm(path.dirname(missing), { recursive: true });
+      const before = await readFile(settingsPath);
+      const error = await manager.startup().then(() => assert.fail('must not open'), e => e);
+      assert.equal(error.code, 'ENOENT');
+      const cancel = dialogs([1, 1, 2, 1, 3], [activePath, backup], missing);
+      assert.equal(await recoverDatabase(manager, error, cancel.ui, activePath, root), false);
+      assert.ok(cancel.messages[0].includes(missing));
+      assert.equal(await recoverDatabase(manager, error, dialogs([0], []).ui, activePath, root), true);
+      await assert.rejects(manager.recoverBackup(backup, activePath, bytes), /EEXIST/);
+      await assert.rejects(manager.recoverBackup(backup, path.join(path.dirname(settingsPath), 'databases', 'bad.sqlite'), bytes), /Books or Documents/);
+      assert.deepEqual(await readFile(settingsPath), before);
+      await assert.rejects(readdir(path.dirname(missing)), /ENOENT/);
+      const destination = path.join(root, 'recovered.sqlite');
+      const pick = mode === 'original' ? dialogs([1, 0], [activePath]) : dialogs([2, 0], [backup], destination);
+      assert.equal(await recoverDatabase(manager, error, pick.ui, activePath, root), true);
+      const restarted = await new DatabaseLifecycleManager(await sql(), settingsPath, activePath).startup();
+      assert.equal(restarted.file, mode === 'original' ? activePath : destination);
+      assert.deepEqual(restarted.bytes, bytes);
+      assert.deepEqual(await readFile(backup), bytes);
+      assert.deepEqual(await readFile(activePath), bytes);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+}

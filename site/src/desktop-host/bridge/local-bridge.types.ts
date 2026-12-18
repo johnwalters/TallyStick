@@ -11,6 +11,7 @@ export interface LocalAccountingBridge {
   databaseLifecycle: {
     getLocations(): Promise<{
       currentDatabasePath: string;
+      recentDatabases?: { path: string; name: string }[];
       backupDirectory?: string;
       latestVerifiedBackupPath?: string;
       latestVerifiedBackupAtUtc?: string;
@@ -18,6 +19,7 @@ export interface LocalAccountingBridge {
     }>;
     chooseBackupDirectory(): Promise<{ currentDatabasePath: string; backupDirectory?: string; latestVerifiedBackupPath?: string; latestVerifiedBackupAtUtc?: string; backupTimeZone?: string } | undefined>;
     backupNow(): Promise<{ operation: 'BACKUP'; path: string; completedAtUtc: string; restartRequired: boolean }>;
+    selectDatabase(recent?: string): Promise<{ operation: 'SELECT'; path: string; completedAtUtc: string; safetyBackupPath?: string; restartRequired: boolean } | undefined>;
     relocateCurrentDatabase(): Promise<{ operation: 'RELOCATE'; path: string; completedAtUtc: string; safetyBackupPath?: string; restartRequired: boolean } | undefined>;
     restoreDatabaseBackup(): Promise<{ operation: 'RESTORE'; path: string; completedAtUtc: string; safetyBackupPath?: string; restartRequired: boolean } | undefined>;
   };
