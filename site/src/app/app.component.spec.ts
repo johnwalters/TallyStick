@@ -406,6 +406,32 @@ describe('AppComponent', () => {
     expect(component.statusMessage).toBe('Updated account Operating Reserve.');
   });
 
+  it('keeps the new account draft when a description selection ends on the backdrop', async () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.openNewGenericAccount('FINANCIAL_SOURCE');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const backdrop: HTMLElement = fixture.nativeElement.querySelector('.generic-account-editor-backdrop');
+    const name = backdrop.querySelector<HTMLInputElement>('[name="genericAccountName"]')!;
+    const description = backdrop.querySelector<HTMLTextAreaElement>('textarea[name="genericDescription"]')!;
+    name.value = 'Test bank';
+    name.dispatchEvent(new Event('input'));
+    description.value = 'Checking for rent';
+    description.dispatchEvent(new Event('input'));
+    description.select();
+    description.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    backdrop.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    backdrop.click();
+    fixture.detectChanges();
+    expect(component.genericAccountDraft?.name).toBe('Test bank');
+    expect(component.genericAccountDraft?.description).toBe('Checking for rent');
+    expect(fixture.nativeElement.contains(description)).toBeTrue();
+    backdrop.querySelector<HTMLButtonElement>('.generic-account-editor-close')!.click();
+    expect(component.genericAccountDraft).toBeUndefined();
+  });
+
   it('creates a category through the grouped unified editor with live Current Earnings placement', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
@@ -1481,6 +1507,40 @@ describe('AppComponent', () => {
     fixture.componentInstance.openTransactionFilePicker();
 
     expect(click).toHaveBeenCalled();
+  });
+
+  it('clears a flagged upload without committing it and accepts the same file again', async () => {
+    const app = TestBed.inject(ACCOUNTING_APPLICATION);
+    const facade = TestBed.inject(ImportFacade);
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const accountId = app.listAccounts()[0].id;
+    component.selectAccount(accountId);
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('.transaction-file-input');
+    const file = new File(['Date,Description,Amount,Category\n2026-01-08,Payment,-12,Unknown category'], 'review.csv');
+    const upload = async () => {
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      await component.inspectFile({ target: input } as unknown as Event);
+      fixture.detectChanges();
+    };
+    await upload();
+    const token = component.importPreview!.previewToken;
+    fixture.nativeElement.querySelector('.preview-card.needs-review .quiet-button').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.preview-card')).toBeNull();
+    expect(input.value).toBe('');
+    expect(component.selectedFileName).toBe('');
+    expect(component.selectedAccountId).toBe(accountId);
+    expect(component.statusMessage).toContain('Upload cleared');
+    expect(facade.preview()).toBeUndefined();
+    expect(() => app.commitImport(token)).toThrowError(/missing or stale/);
+    await upload();
+    expect(component.importPreview!.batch.acceptedCount).toBe(1);
+    fixture.nativeElement.querySelector('.preview-card .primary-button').click();
+    expect(component.pendingReviewCount).toBe(1);
   });
 
   it('shows category issues by row and prefills the Pending picker for matched file categories', () => {

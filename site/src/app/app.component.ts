@@ -1603,6 +1603,14 @@ export class AppComponent {
     this.transactionFileInput?.nativeElement.click();
   }
 
+  clearUpload(): void {
+    this.importFacade.clear();
+    this.importPreview = undefined;
+    this.selectedFileName = '';
+    this.statusTone = 'SUCCESS';
+    this.statusMessage = 'Upload cleared. No transactions were imported.';
+  }
+
   commitImport(): void {
     if (!this.importPreview) return;
     if (!this.requireSelectedAccount('committing an import')) return;

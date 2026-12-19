@@ -188,6 +188,7 @@ export interface AccountingApplication {
   getTaxYearSettings(taxYear: number): TaxYearSettings;
   saveTaxYearSettings(settings: TaxYearSettings): void;
   previewImport(source: ImportSourceInput): ImportPreview;
+  discardImportPreview(previewToken: string): void;
   commitImport(previewToken: string): ImportPreview;
   exportAllData(): string;
   importAllData(payload: string): void;

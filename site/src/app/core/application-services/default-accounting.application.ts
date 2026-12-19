@@ -1532,6 +1532,10 @@ export class DefaultAccountingApplication implements AccountingApplication {
     return structuredClone(preview);
   }
 
+  discardImportPreview(previewToken: string): void {
+    this.previews.delete(previewToken);
+  }
+
   commitImport(previewToken: string): ImportPreview {
     const preview = this.previews.get(previewToken);
     if (!preview) throw new AccountingError('PREVIEW_NOT_FOUND', 'Import preview is missing or stale.');

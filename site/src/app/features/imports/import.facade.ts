@@ -9,9 +9,16 @@ export class ImportFacade {
 
   constructor(@Inject(ACCOUNTING_APPLICATION) private readonly application: AccountingApplication) {}
 
+  clear(): void {
+    const current = this.preview();
+    if (current) this.application.discardImportPreview(current.previewToken);
+    this.preview.set(undefined);
+    this.error.set(undefined);
+  }
+
   inspect(source: ImportSourceInput): ImportPreview | undefined {
+    this.clear();
     try {
-      this.error.set(undefined);
       const result = this.application.previewImport(source);
       this.preview.set(result);
       return result;

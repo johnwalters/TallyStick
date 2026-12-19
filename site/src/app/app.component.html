@@ -87,7 +87,10 @@
           <small>Categories matched from file: {{ importedCategoryCount }}. You can change these in Pending.</small>
         }
       </div>
-      <button class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount">Commit to Pending</button>
+      <div class="setup-actions">
+        <button type="button" class="quiet-button" (click)="clearUpload()">Clear upload</button>
+        <button type="button" class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount">Commit to Pending</button>
+      </div>
       @if (categoryImportIssues.length) {
         <div class="rejection-details" role="alert">
           <strong>Category review needed</strong>
@@ -556,8 +559,8 @@
   }
 
   @if (genericAccountDraft) {
-    <div class="generic-account-editor-backdrop" (click)="closeGenericAccountEditor()">
-      <aside class="generic-account-editor-panel" role="dialog" aria-modal="true" aria-labelledby="generic-account-editor-title" tabindex="-1" (keydown.escape)="closeGenericAccountEditor()" (click)="$event.stopPropagation()">
+    <div class="generic-account-editor-backdrop">
+      <aside class="generic-account-editor-panel" role="dialog" aria-modal="true" aria-labelledby="generic-account-editor-title" tabindex="-1" (keydown.escape)="closeGenericAccountEditor()">
         <header class="generic-account-editor-header">
           <div><p class="eyebrow">ACCOUNT CLASSIFICATION</p><h2 id="generic-account-editor-title">{{ genericAccountDraft.accountId ? 'Edit account' : 'New account' }}</h2><p>One taxonomy controls statement placement while source and category roles remain distinct.</p></div>
           <button type="button" class="generic-account-editor-close" aria-label="Close account editor" (click)="closeGenericAccountEditor()">×</button>
