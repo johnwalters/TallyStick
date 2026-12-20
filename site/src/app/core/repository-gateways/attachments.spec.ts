@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { managedPath, newAttachmentGraph } from '../../../shared/attachments';
 import { ACCOUNTING_APPLICATION } from '../application-interface/accounting.application';
-import { DefaultAccountingApplication } from '../application-services/default-accounting.application';
+import type { AttachmentStorage } from '../../../shared/attachments';
+import { ATTACHMENT_STORAGE, DefaultAccountingApplication } from '../application-services/default-accounting.application';
 import { BackupBundleService } from '../backup-services/backup-bundle.service';
 import { ImportPipelineService } from '../import-services/import-pipeline.service';
 import { SqliteDatabaseGateway } from '../sqlite-gateway/sqlite-database.gateway';
@@ -12,8 +13,23 @@ import { SqliteAccountingRepository } from './sqlite-accounting.repository';
 for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepository]) {
   describe(implementation.name + ' attachments', () => {
     beforeEach(async () => {
+      const storage: AttachmentStorage = {
+        session: crypto.randomUUID(),
+        async prepare(_, token, mode) {
+          const now = new Date().toISOString();
+          const doc = { id: crypto.randomUUID(), originalName: 'bill.pdf', mediaType: 'application/pdf', createdAtUtc: now, modifiedAtUtc: now };
+          if (mode === 'managed') {
+            const content = TestBed.inject(ACCOUNTING_REPOSITORY).attachments.contents[0];
+            return { operationId: token, document: { ...doc, provider: 'managed', contentId: content.id }, content };
+          }
+          return { operationId: token, document: { ...doc, provider: 'file', filePath: '/private/bill.pdf' } };
+        },
+        async finish() {},
+        async verify() { return 'verified'; },
+      };
       TestBed.configureTestingModule({ providers: [
         SqliteDatabaseGateway, ImportPipelineService, BackupBundleService,
+        { provide: ATTACHMENT_STORAGE, useValue: storage },
         { provide: ACCOUNTING_REPOSITORY, useClass: implementation },
         { provide: ACCOUNTING_APPLICATION, useClass: DefaultAccountingApplication },
       ] });
@@ -42,6 +58,71 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
         graph.links.push({ transactionId: second, documentId: graph.documents[0].id, displayOrder: 0, caption: 'Shared receipt' });
       });
       expect(repo.getDatabaseRevision()).not.toBe(revision);
+    });
+
+    it('shares one statement, changes only selected associations and audits without paths', async () => {
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      const service = app.attachments!;
+      const [first, second] = [...repo.transactions.keys()];
+      const original = structuredClone(repo.transactions);
+      const start = repo.audit.length;
+      const shared = repo.attachments.documents[0].id;
+      await service.change(service.context(), { action: 'attach', transactionIds: [first, second], selectionToken: 'private', mode: 'linked' });
+      const added = (await service.list([first])).at(-1)!.document.id;
+      expect((await service.list([second])).at(-1)!.document.id).toBe(added);
+      await service.change(service.context(), { action: 'relink', transactionIds: [first], documentId: added, selectionToken: 'private' });
+      expect((await service.list([first])).at(-1)!.document.id).not.toBe(added);
+      expect((await service.list([second])).at(-1)!.document.id).toBe(added);
+      await service.change(service.context(), { action: 'replace', transactionIds: [first], documentId: shared, selectionToken: 'private' });
+      expect((await service.list([first]))[0].document.id).not.toBe(shared);
+      expect((await service.list([second]))[0].document.id).toBe(shared);
+      await service.change(service.context(), { action: 'detach', transactionIds: [second], documentId: shared });
+      expect(repo.attachments.contents.length).toBe(1);
+      expect(repo.transactions).toEqual(original);
+      const events = repo.audit.slice(start);
+      expect(events.map(e => e.operation)).toEqual(['ATTACHMENT_ATTACH','ATTACHMENT_ATTACH','ATTACHMENT_RELINK','ATTACHMENT_REPLACE','ATTACHMENT_DETACH']);
+      expect(JSON.stringify(events)).not.toContain('private');
+      expect(events[4].before).toEqual({ documentId: shared });
+      expect(events[4].entityId).toBe(second);
+      const expected = await service.list([first, second]);
+      app.postWithCategory(first, app.listChartAccounts()[0].id);
+      app.undo([first]);
+      app.exclude([second], 'test');
+      expect(() => app.deleteExcluded([second])).toThrowError(/attached documents/);
+      expect(await service.list([first, second])).toEqual(expected);
+      if (repo instanceof SqliteAccountingRepository) {
+        const db = new SqliteDatabaseGateway();
+        const reopened = new SqliteAccountingRepository(db);
+        await reopened.initialize(repo.exportDatabaseBytes());
+        expect(reopened.attachments).toEqual(repo.attachments);
+        expect(reopened.audit.filter(e => e.operation.startsWith('ATTACHMENT_')).length).toBe(5);
+        db.close();
+      }
+    });
+
+    it('rejects stale sessions and mid-copy edits and finalizes failed writes', async () => {
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
+      const service = TestBed.inject(ACCOUNTING_APPLICATION).attachments!;
+      const storage = TestBed.inject(ATTACHMENT_STORAGE);
+      const finish = spyOn(storage, 'finish').and.callThrough();
+      const initial = structuredClone(repo.attachments);
+      const count = repo.audit.length;
+      const request = { action: 'attach', transactionIds: [...repo.transactions.keys()], selectionToken: 'receipt', mode: 'managed' } as const;
+      await expectAsync(service.change({ ...service.context(), bookSession: 'other' }, request)).toBeRejected();
+      expect(finish).not.toHaveBeenCalled();
+      const pending = service.change(service.context(), request);
+      repo.transaction(() => { repo.company.name = 'Changed'; });
+      await expectAsync(pending).toBeRejectedWithError(/book changed/);
+      if (repo instanceof SqliteAccountingRepository) {
+        spyOn<any>(TestBed.inject(SqliteDatabaseGateway), 'persistHostSync').and.throwError('disk full');
+      } else {
+        spyOn(repo, 'transaction').and.throwError('disk full');
+      }
+      await expectAsync(service.change(service.context(), request)).toBeRejectedWithError(/disk full/);
+      expect(finish).toHaveBeenCalledTimes(2);
+      expect(repo.attachments).toEqual(initial);
+      expect(repo.audit.length).toBe(count);
     });
 
     it('preserves shared documents through ordinary saves, portable restore and reopening', async () => {

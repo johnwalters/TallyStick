@@ -20,17 +20,21 @@ export interface AttachmentContext {
 
 export type AttachmentChange =
   | { action: 'attach'; transactionIds: readonly string[]; selectionToken: string; mode: 'managed' | 'linked' }
-  | { action: 'replace' | 'relink'; transactionIds: readonly string[]; documentId: string; selectionToken: string }
+  | { action: 'replace' | 'relink'; mode?: 'managed' | 'linked'; transactionIds: readonly string[]; documentId: string; selectionToken: string }
   | { action: 'detach'; transactionIds: readonly string[]; documentId: string };
 
 // Optional capability until storage, recovery and host authorization ship.
-export interface AttachmentApplication {
+export interface AttachmentCommands {
+  context(): AttachmentContext;
   list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument }[]>;
   change(context: AttachmentContext, change: AttachmentChange): Promise<DatabaseRevision>;
+  verify(documentId: string): Promise<'verified' | 'changed' | 'missing' | 'unavailable'>;
+}
+
+export interface AttachmentApplication extends AttachmentCommands {
   preview(documentId: string, signal: AbortSignal): Promise<PreviewHandle>;
   releasePreview(token: string): void;
   open(documentId: string, action: 'open' | 'reveal'): Promise<void>;
-  verify(documentId: string): Promise<'verified' | 'changed' | 'missing' | 'unavailable'>;
   createArchive(context: AttachmentContext, collectExternal: boolean, signal: AbortSignal): Promise<ArchiveManifest>;
   restoreArchive(context: AttachmentContext, archiveToken: string, mode: 'new' | 'replace'): Promise<void>;
 }

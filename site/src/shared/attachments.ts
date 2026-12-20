@@ -150,3 +150,19 @@ export function validateAttachments(graph: AttachmentGraph, transactions: Readon
     pairs.add(pair);
   }
 }
+
+export type AttachmentCheck = 'verified' | 'changed' | 'missing' | 'unavailable';
+export interface PreparedAttachment {
+  operationId: string;
+  document: AttachmentDocument;
+  content?: ManagedContent;
+}
+
+// Host publishes before returning metadata. Finalization consults the authoritative
+// book, never a renderer-supplied "committed" flag.
+export interface AttachmentStorage {
+  readonly session: string;
+  prepare(session: string, selectionToken: string, mode: 'managed' | 'linked'): Promise<PreparedAttachment>;
+  finish(session: string, operationId: string): Promise<void>;
+  verify(session: string, documentId: string): Promise<AttachmentCheck>;
+}

@@ -1,5 +1,6 @@
 import { newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
-import { Injectable, inject } from '@angular/core';
+import { TransactionAttachments } from './transaction-attachments.service';
+import { Injectable, InjectionToken, inject } from '@angular/core';
 import * as XLSX from 'xlsx';
 import {
   AccountingApplication,
@@ -198,9 +199,14 @@ function buildCashFlowCatalog(): CashFlowClassificationCatalog {
 
 const CASH_FLOW_CATALOG = buildCashFlowCatalog();
 
+// Deliberately unprovided in production until archive recovery is available.
+export const ATTACHMENT_STORAGE = new InjectionToken<import('../../../shared/attachments').AttachmentStorage>('AttachmentStorage');
+
 @Injectable()
 export class DefaultAccountingApplication implements AccountingApplication {
   private readonly repository = inject(ACCOUNTING_REPOSITORY) as AccountingRepository;
+  private readonly attachmentStorage = inject(ATTACHMENT_STORAGE, { optional: true });
+  readonly attachments = this.attachmentStorage ? new TransactionAttachments(this.repository, this.attachmentStorage) : undefined;
   private readonly importer = inject(ImportPipelineService);
   private readonly backupBundles = inject(BackupBundleService);
   private readonly databaseLifecycle = inject(DATABASE_LIFECYCLE_GATEWAY);
@@ -1287,6 +1293,9 @@ export class DefaultAccountingApplication implements AccountingApplication {
         throw new AccountingError('STATE_CONFLICT', 'Only Excluded transactions can be permanently deleted.');
       }
       const deletedIds = new Set(ids);
+      if (this.repository.attachments.links.some(link => deletedIds.has(link.transactionId))) {
+        throw new AccountingError('TRANSACTION_HAS_ATTACHMENTS', 'Remove the attached documents from the selected transactions before deleting them. The original files will be kept.');
+      }
       transactions.forEach(transaction => {
         const match = transaction.transferMatchId ? this.repository.transfers.get(transaction.transferMatchId) : undefined;
         if (match) this.resetTransfer(match);

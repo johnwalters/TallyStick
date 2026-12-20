@@ -107,7 +107,7 @@ export interface DatabaseFileOperationResult {
 }
 
 export interface AccountingApplication {
-  readonly attachments?: import('./attachments').AttachmentApplication;
+  readonly attachments?: import('./attachments').AttachmentCommands;
   getCompany(): Company;
   getCompanyProfile(): CompanyProfile;
   updateCompanyProfile(command: UpdateCompanyProfileCommand): CompanyProfile;

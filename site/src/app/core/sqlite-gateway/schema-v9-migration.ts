@@ -75,15 +75,19 @@ export function validateSchema9Database(database: Database): void {
     const actual = database.exec(`SELECT sql FROM sqlite_master WHERE type='table' AND name='${name}'`)[0]?.values[0]?.[0];
     if (actual !== sql) throw new Error('Invalid schema 9 attachment table: ' + name);
   }
-  const graph = readAttachments(sql => {
-    const result = database.exec(sql)[0];
-    return result?.values.map(values => Object.fromEntries(result.columns.map((key, i) => [key, values[i]]))) ?? [];
-  });
+  const graph = databaseAttachments(database);
   const ids = new Set<string>();
   if (graph.links.length) {
     for (const [id] of database.exec('SELECT id FROM transaction_record')[0]?.values ?? []) ids.add(String(id));
   }
   validateAttachments(graph, ids);
+}
+
+export function databaseAttachments(database: Database): AttachmentGraph {
+  return readAttachments(sql => {
+    const result = database.exec(sql)[0];
+    return result?.values.map(values => Object.fromEntries(result.columns.map((key, i) => [key, values[i]]))) ?? [];
+  });
 }
 
 type Execute = (sql: string, parameters: (string | number | null)[]) => void;

@@ -1,0 +1,146 @@
+import * as XLSX from 'xlsx';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test, TestContext } from 'node:test';
+import { ARCHIVE_FORMAT, newAttachmentGraph, PreparedAttachment } from '../shared/attachments';
+import { AttachmentStore } from './attachment-store';
+
+async function fixture(t: TestContext) {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'attachment-test-')));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const database = join(base, 'book.sqlite');
+  await writeFile(database, '');
+  const graph = newAttachmentGraph();
+  const reopen = () => AttachmentStore.open(database, () => graph);
+  const host = await reopen();
+  const root = join(base, 'Attachments', graph.storageId);
+  async function prepare(file: string, mode: 'managed' | 'linked' = 'managed') {
+    const [choice] = await host.chooseFiles(host.session, async () => [file]);
+    return host.prepare(host.session, choice.selectionToken, mode);
+  }
+  function save(result: PreparedAttachment) {
+    if (result.content && !graph.contents.some(c => c.id === result.content!.id)) graph.contents.push(result.content);
+    graph.documents.push(result.document);
+    graph.links.push({ transactionId: 'one', documentId: result.document.id, displayOrder: graph.links.length });
+  }
+  const receipt = join(base, 'receipt.pdf');
+  await writeFile(receipt, '%PDF-1.7\n' + 'a'.repeat(150000));
+  return { base, receipt, host, graph, prepare, save, reopen, root };
+}
+
+test('publishes distinct same-name files, verifies streamed copies and reuses identical bytes', async t => {
+  const { base, receipt, host, graph, prepare, save } = await fixture(t);
+  const first = await prepare(receipt);
+  save(first);
+  await host.finish(host.session, first.operationId);
+  const stored = join(base, first.content!.relativePath);
+  assert.deepEqual(await readFile(stored), await readFile(receipt));
+  const same = await prepare(receipt);
+  assert.equal(same.content!.id, first.content!.id);
+  assert.notEqual(same.document.id, first.document.id);
+  save(same);
+  await host.finish(host.session, same.operationId);
+  await writeFile(receipt, '%PDF-1.7\nDifferent content');
+  const other = await prepare(receipt);
+  save(other);
+  await host.finish(host.session, other.operationId);
+  assert.equal(graph.contents.length, 2);
+  assert.equal((await readdir(dirname(stored))).length, 2);
+  await rm(receipt);
+  assert.equal(await host.verify(host.session, first.document.id), 'verified');
+  await rm(stored);
+  assert.equal(await host.verify(host.session, same.document.id), 'missing');
+});
+
+test('replays staged operations on either side of commit, preserving committed and unrelated files', async t => {
+  for (const committed of [false, true]) {
+    const { base, root, receipt, prepare, reopen, save } = await fixture(t);
+    const result = await prepare(receipt);
+    const path = join(base, result.content!.relativePath);
+    if (committed) save(result);
+    await writeFile(join(dirname(path), 'unrelated'), 'safe');
+    await reopen();
+    await reopen();
+    assert.deepEqual(await readdir(join(root, '.staging')), []);
+    assert.equal((await readdir(dirname(path))).length, committed ? 2 : 1);
+    assert.equal(await readFile(join(dirname(path), 'unrelated'), 'utf8'), 'safe');
+    if (committed) assert.deepEqual(await readFile(path), await readFile(receipt));
+    else await assert.rejects(readFile(path), /ENOENT/);
+  }
+});
+
+test('aborts failed saves, rejects concurrent work and consumes picker grants once', async t => {
+  const { base, host, receipt, prepare } = await fixture(t);
+  const [choice] = await host.chooseFiles(host.session, async () => [receipt]);
+  await assert.rejects(host.prepare('wrong', choice.selectionToken, 'managed'));
+  const copy = await host.prepare(host.session, choice.selectionToken, 'managed');
+  await assert.rejects(prepare(receipt), /being saved/);
+  await host.finish(host.session, copy.operationId);
+  await assert.rejects(readFile(join(base, copy.content!.relativePath)), /ENOENT/);
+  await assert.rejects(host.prepare(host.session, choice.selectionToken, 'managed'));
+  assert.ok((await readFile(receipt)).length);
+  host.close();
+  assert.throws(() => host.selectWeb(host.session, 'https://example.org'));
+});
+
+test('verifies local links, never fetches web links and rejects unsafe URLs', async t => {
+  const { receipt, host, base, save, prepare } = await fixture(t);
+  const result = await prepare(receipt, 'linked');
+  save(result);
+  await host.finish(host.session, result.operationId);
+  const check = () => host.verify(host.session, result.document.id);
+  assert.equal(await check(), 'verified');
+  await writeFile(receipt, '%PDF-1.7 changed');
+  assert.equal(await check(), 'changed');
+  await rm(receipt);
+  assert.equal(await check(), 'missing');
+  const web = (url: string) => host.prepare(host.session, host.selectWeb(host.session, url), 'linked');
+  for (const url of ['file:///tmp/x', 'http://example.org', 'https://user:pw@example.org', 'https://example.org/?token=private']) {
+    await assert.rejects(web(url));
+  }
+  const link = await web('https://example.invalid/receipt');
+  save(link);
+  await host.finish(host.session, link.operationId);
+  assert.equal(await host.verify(host.session, link.document.id), 'unavailable');
+  assert.deepEqual(await readdir(base), ['book.sqlite']);
+});
+
+test('rejects symlinks, mismatched file types and oversized files without modifying originals', async t => {
+  const { base, receipt, prepare } = await fixture(t);
+  const alias = join(base, 'alias.pdf');
+  await symlink(receipt, alias);
+  await assert.rejects(prepare(alias), /symbolic/);
+  await writeFile(receipt, '<html>no</html>');
+  await assert.rejects(prepare(receipt), /PDF/);
+  await truncate(receipt, ARCHIVE_FORMAT.maxFileBytes + 1);
+  await assert.rejects(prepare(receipt), /50 MiB/);
+  const other = await fixture(t);
+  const outside = join(base, 'outside');
+  await mkdir(outside);
+  await symlink(outside, join(other.base, 'Attachments'));
+  await assert.rejects(other.prepare(other.receipt), /unsafe/);
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test('accepts workbook and image signatures and rejects a disguised ZIP', async t => {
+  const { host, base, prepare } = await fixture(t);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Synthetic']]), 'Test');
+  const files: [string, Buffer, string][] = [
+    ['statement.xlsx', XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), 'spreadsheetml.sheet'],
+    ['photo.jpeg', Buffer.from('ffd8ffe000104a464946', 'hex'), 'image/jpeg'],
+    ['receipt.png', Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png'],
+  ];
+  for (const [name, bytes, type] of files) {
+    const file = join(base, name);
+    await writeFile(file, bytes);
+    const result = await prepare(file);
+    assert.ok(result.document.mediaType.endsWith(type));
+    await host.finish(host.session, result.operationId);
+  }
+  const fake = join(base, 'fake.xlsx');
+  await writeFile(fake, Buffer.from('504b0304', 'hex'));
+  await assert.rejects(prepare(fake), /workbook/);
+});

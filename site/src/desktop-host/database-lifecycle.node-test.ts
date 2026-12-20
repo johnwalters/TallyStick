@@ -1,7 +1,9 @@
+import { AttachmentStore } from './attachment-store';
+import { SqliteHostStore } from './sqlite-host-store';
 import { applySchema9Migration } from '../app/core/sqlite-gateway/schema-v9-migration';
 import assert from 'node:assert/strict';
 import { chooseBook, recoverDatabase, BookDialogs } from './book-dialogs';
-import { symlink, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { symlink, realpath, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
@@ -558,4 +560,42 @@ test('preserves verified schema 8 bytes before migration and rejects broken sche
     assert.deepEqual(new Uint8Array(await readFile(backup.path)), original);
     db.close();
   } finally { await rm(setup.root, { recursive: true, force: true }); }
+});
+
+test('attachment sessions follow the authoritative SQLite image and expire on reopen', async () => {
+  const setup = await fixture();
+  const host = new SqliteHostStore(await sql());
+  try {
+    const bytes = await databaseBytes('attachments', 9);
+    const book = path.join(setup.root, 'test.sqlite');
+    await writeFile(book, bytes);
+    const receipt = path.join(await realpath(setup.root), 'test.pdf');
+    await writeFile(receipt, '%PDF-1.7\nreceipt');
+    host.open(bytes, book);
+    const store = await host.attachments(AttachmentStore);
+    assert.equal(store, await host.attachments(AttachmentStore));
+    const [one, two, three] = await store.chooseFiles(store.session, async () => [receipt, receipt, receipt]);
+    for (const [choice, fail] of [[one, true], [two, false]] as const) {
+      const result = await store.prepare(store.session, choice.selectionToken, 'managed');
+      const item = result.content!;
+      const next = new (await sql()).Database(host.exportBytes());
+      next.run('INSERT INTO attachment_content VALUES (?,?,?,?)', [item.id, item.relativePath, item.byteCount, item.sha256]);
+      const image = next.export();
+      next.close();
+      if (fail) assert.throws(() => host.persistAndReplace(image, () => { throw new Error('disk full'); }), /disk full/);
+      else host.persistAndReplace(image, () => {});
+      await store.finish(store.session, result.operationId);
+      const copy = path.join(setup.root, item.relativePath);
+      if (fail) await assert.rejects(readFile(copy), /ENOENT/);
+      else assert.deepEqual(await readFile(copy), await readFile(receipt));
+    }
+    host.open(host.exportBytes(), book);
+    await assert.rejects(store.prepare(store.session, three.selectionToken, 'managed'), /book changed/);
+    const fresh = await host.attachments(AttachmentStore);
+    assert.notEqual(fresh.session, store.session);
+    await assert.rejects(fresh.prepare(fresh.session, three.selectionToken, 'managed'), /Select/);
+  } finally {
+    host.close();
+    await rm(setup.root, { recursive: true, force: true });
+  }
 });

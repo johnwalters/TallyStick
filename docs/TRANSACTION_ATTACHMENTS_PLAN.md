@@ -109,7 +109,7 @@ Show separate latest verified SQLite backup and complete archive for each book. 
 Each phase ends with tested behavior. Keep incomplete document features disabled in production until recovery is available.
 
 - [x] **ATT-01 · Contracts and migration.** Define provider, application and bridge contracts, storage layout and archive format. Verify migration from actual schema 8 fixtures, future-schema rejection, rollback and SQLite/in-memory parity. Reconcile the old P2-011 and P8 checklist claims against tests.
-- [ ] **ATT-02 · Managed files and links.** Implement host services, audit and transaction associations. Test identical names, duplicate content, shared statements, failed saves, crash cleanup and a routine unrelated transaction save.
+- [x] **ATT-02 · Managed files and links.** Implement host services, audit and transaction associations. Test identical names, duplicate content, shared statements, failed saves, crash cleanup and a routine unrelated transaction save.
 - [ ] **ATT-03 · Backup and lifecycle.** Build archive creation, optional collection, verification, restore, move and recovery. Test a restore onto a clean machine with original folders unavailable. Verify collected links work offline and unchanged live links still point to the originals.
 - [ ] **ATT-04 · Transaction UI.** Add paperclips, editor, previews and relinking. Test new and posted rows, keyboard access, background drags, missing drives, unsupported formats, web failures and switching books while viewing.
 - [ ] **ATT-05 · Import.** Support optional CSV and Excel columns, approval and issue resolution. Test relative and absolute paths, commas, duplicate filenames, untrusted inputs, wrong destinations, Clear upload, retry and existing files without attachments.
@@ -133,3 +133,17 @@ Schema 9 adds `attachment_book`, `attachment_content`, `attachment_document` and
 - `schema-v7-migration.spec.ts` builds populated schema 8 SQLite bytes, compares legacy tables after migration and checks rollback and future-version rejection.
 - `attachments.spec.ts` exercises both repositories, shared documents, ordinary saves, invalid metadata, transaction rollback and portable recovery.
 - `database-lifecycle.node-test.ts` checks safety backup bytes, failed backup preservation and invalid schema 9 rejection. The P8 checklist in [tasks.md](tasks.md) keeps physical document verification open.
+
+## ATT-02 verification
+
+The application service supports bulk attach, list, verify, replace, relink and detach. It checks the book session and revision again after file preparation. Each association change and its audit event share one repository transaction. Remove links before permanently deleting an excluded transaction. A detached document and its managed content remain available for future cleanup.
+
+The desktop host accepts single-use selections from a native picker callback. It streams files up to 50 MiB, checks signatures, hashes local files and verifies managed copies before publication. It stores HTTPS references without fetching them. File signatures are an initial format check. Rendering and opening untrusted documents remain separate work.
+
+Managed storage requires a filesystem supporting hard links and directory sync. A private staging entry serves as the durable journal. Publication adds an exclusive second name for the same file. Finalization and recovery compare the two file identities and consult the current SQLite image before removing an unpublished or abandoned copy. Referenced copies survive. Unsupported filesystems must fail the operation without overwriting an existing file. Test additional volume formats before rollout.
+
+- Browser tests cover shared links, changes limited to selected rows, audit privacy, post/undo/exclude, unrelated saves, stale revisions and failed host writes on the two repository implementations.
+- Desktop tests cover streaming, duplicate bytes, identical filenames, interrupted saves before and after commit, expired picker grants, symlinks, changed or missing files, format and size limits. Electron smoke compares synthetic file bytes and checks cleanup after an abandoned save.
+- Verification passed with 359 browser tests, 77 Cash Flow production acceptance tests, 30 desktop tests, production build, isolated Electron smoke, TypeScript and dependency checks.
+
+The storage injection token remains unprovided in production. No attachment operations are exposed through preload yet. ATT-03 must provide recovery before enabling user-facing writes. ATT-04 adds previews and UI. ATT-05 adds import.

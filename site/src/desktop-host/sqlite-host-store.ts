@@ -1,4 +1,5 @@
-import { SCHEMA_9_VERSION, validateSchema9Database } from '../app/core/sqlite-gateway/schema-v9-migration';
+import type { AttachmentStore } from './attachment-store';
+import { databaseAttachments, SCHEMA_9_VERSION, validateSchema9Database } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { Database, SqlJsStatic } from 'sql.js';
 import { CURRENT_SQLITE_SCHEMA_VERSION } from '../shared/schema-version';
 import { validateSchema7Database } from '../app/core/sqlite-gateway/schema-v7-migration';
@@ -12,12 +13,29 @@ import { SCHEMA_8_VERSION, validateSchema8Database } from '../app/core/sqlite-ga
 export class SqliteHostStore {
   private database?: Database;
   private selectedPath?: string;
+  private attachmentSession?: Promise<AttachmentStore>;
+  private generation = 0;
+
+  // Internal only until complete archive recovery is enabled. Bind the session
+  // to an open, not a path (even reopening the same file revokes old grants).
+  attachments(factory: typeof AttachmentStore): Promise<AttachmentStore> {
+    const generation = this.generation;
+    return this.attachmentSession ??= factory.open(this.requirePath(), () => {
+      if (generation !== this.generation) throw new Error('The book changed.');
+      return databaseAttachments(this.requireDatabase());
+    }).catch(error => {
+      if (generation === this.generation) this.attachmentSession = undefined;
+      throw error;
+    });
+  }
 
   constructor(private readonly sql: SqlJsStatic) {}
 
   open(bytes: Uint8Array | undefined, selectedPath: string): void {
     const next = this.createDatabase(bytes);
     this.swapDatabase(next);
+    this.generation++;
+    this.attachmentSession = undefined;
     this.selectedPath = selectedPath;
   }
 
@@ -49,6 +67,8 @@ export class SqliteHostStore {
   close(): void {
     this.database?.close();
     this.database = undefined;
+    this.generation++;
+    this.attachmentSession = undefined;
     this.selectedPath = undefined;
   }
 

@@ -22,7 +22,7 @@
     "test:versioning": "node --test scripts/release-metadata.node-test.mjs",
     "release:set-version": "node scripts/set-release-version.mjs",
     "desktop:package": "node scripts/prepare-desktop-build.mjs && ng build && tsc -p tsconfig.desktop.json && node scripts/package-desktop.mjs",
-    "test:desktop-host": "npm run desktop:build && node --test dist/desktop-host/database-lifecycle.node-test.js dist/desktop-host/report-preview-print-command.node-test.js",
+    "test:desktop-host": "npm run desktop:build && node --test dist/desktop-host/attachment-store.node-test.js dist/desktop-host/database-lifecycle.node-test.js dist/desktop-host/report-preview-print-command.node-test.js",
     "desktop:start": "npm run desktop:package && node scripts/launch-desktop.mjs",
     "desktop:launch": "node scripts/launch-desktop.mjs",
     "desktop:launch:electron": "electron .",

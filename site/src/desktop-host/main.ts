@@ -1,3 +1,4 @@
+import { AttachmentStore } from './attachment-store';
 import { chooseBook, recoverDatabase } from './book-dialogs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions } from 'electron';
 import { promises as fs } from 'node:fs';
@@ -439,6 +440,21 @@ void app.whenReady().then(async () => {
   if (desktopSmokeMode) {
     try {
       await runDesktopSmoke();
+      if (!databaseStore || !desktopSmokeUserData) throw new Error('Missing isolated smoke book.');
+      const host = await databaseStore.attachments(AttachmentStore);
+      const file = path.join(await fs.realpath(desktopSmokeUserData), 'synthetic.pdf');
+      await fs.writeFile(file, '%PDF-1.7 synthetic receipt', { flag: 'wx' });
+      const [choice] = await host.chooseFiles(host.session, async () => [file]);
+      const result = await host.prepare(host.session, choice.selectionToken, 'managed');
+      const copy = path.join(path.dirname(databaseStore.requirePath()), result.content!.relativePath);
+      if (!(await fs.readFile(copy)).equals(await fs.readFile(file))) throw new Error('Managed copy differs.');
+      await host.finish(host.session, result.operationId);
+      const remains = await fs.lstat(copy).then(() => true, error => {
+        if (error.code !== 'ENOENT') throw error;
+        return false;
+      });
+      if (remains || !(await fs.stat(file)).isFile()) throw new Error('Attachment cleanup failed.');
+      console.log('Desktop managed copy and abandoned save cleanup passed.');
       app.exit(0);
     } catch (error) {
       console.error(error);

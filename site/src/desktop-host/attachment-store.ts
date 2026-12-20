@@ -1,0 +1,214 @@
+import { randomUUID } from 'node:crypto';
+import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import {
+  AttachmentCheck, AttachmentDocument, AttachmentGraph, AttachmentStorage,
+  managedPath, ManagedContent, PreparedAttachment, validateAttachments,
+} from '../shared/attachments';
+import { AttachmentFileError, inspectFile } from './attachment-files';
+
+type Selection = { file: string } | { url: string };
+
+async function syncDirectory(directory: string) {
+  const handle = await open(directory, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+async function directory(parent: string, name: string, create = false) {
+  const target = join(parent, name);
+  if (create) {
+    try { await mkdir(target, { mode: 0o700 }); await syncDirectory(parent); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  }
+  if (!(await lstat(target)).isDirectory() || await realpath(target) !== target) {
+    throw new AttachmentFileError('The attachment folder is unsafe. Choose a local book folder.');
+  }
+  return target;
+}
+
+// One host-owned store per open book. readBook must always read the authoritative
+// persisted image, including after a renderer write or an interrupted operation.
+export class AttachmentStore implements AttachmentStorage {
+  readonly session = randomUUID();
+  private readonly selections = new Map<string, Selection>();
+  private active?: { id: string; stage?: string };
+  private closed = false;
+
+  private constructor(private readonly base: string, private readonly storageId: string,
+    private readonly readBook: () => AttachmentGraph) {}
+
+  static async open(databasePath: string, readBook: () => AttachmentGraph) {
+    if (!isAbsolute(databasePath)) throw new Error('Select an absolute database path.');
+    const base = dirname(await realpath(databasePath));
+    const { storageId } = readBook();
+    validateAttachments({ storageId, contents: [], documents: [], links: [] }, new Set());
+    const store = new AttachmentStore(base, storageId, readBook);
+    await store.recover();
+    return store;
+  }
+
+  close() {
+    if (this.active) throw new Error('Finish the attachment operation before switching books.');
+    this.closed = true;
+    this.selections.clear();
+  }
+
+  private book(session: string) {
+    if (this.closed || session !== this.session) throw new Error('Reopen this book and select the document again.');
+    const book = this.readBook();
+    if (book.storageId !== this.storageId) throw new Error('The active book changed.');
+    return book;
+  }
+
+  // Native picker callback only. No renderer-supplied path is accepted.
+  async chooseFiles(session: string, picker: () => Promise<readonly string[]>) {
+    this.book(session);
+    const files = await picker();
+    this.book(session);
+    return files.map(file => {
+      if (!isAbsolute(file)) throw new Error('Choose a file using the file picker.');
+      const selectionToken = randomUUID();
+      this.selections.set(selectionToken, { file });
+      return { selectionToken, name: basename(file) };
+    });
+  }
+
+  selectWeb(session: string, url: string) {
+    this.book(session);
+    const token = randomUUID();
+    this.selections.set(token, { url });
+    return token;
+  }
+
+  private async root(create = false) {
+    return directory(await directory(this.base, 'Attachments', create), this.storageId, create);
+  }
+
+  private async location(item: ManagedContent) {
+    const [, , year, name] = item.relativePath.split('/');
+    if (managedPath(this.storageId, Number(year), item.id, extname(name).slice(1)) !== item.relativePath) {
+      throw new Error('Invalid managed file reference.');
+    }
+    return join(await directory(await this.root(), year), name);
+  }
+
+  async prepare(session: string, token: string, mode: 'managed' | 'linked'): Promise<PreparedAttachment> {
+    this.book(session);
+    if (this.active) throw new Error('An attachment is being saved. Try again when it finishes.');
+    const choice = this.selections.get(token);
+    if (!choice || !['linked', 'managed'].includes(mode)) throw new Error('Select the document again.');
+    this.selections.delete(token);
+    const operationId = randomUUID();
+    this.active = { id: operationId };
+    const time = new Date().toISOString();
+    const common = { id: randomUUID(), createdAtUtc: time, modifiedAtUtc: time };
+    try {
+      let document: AttachmentDocument;
+      let content: ManagedContent | undefined;
+      if ('url' in choice) {
+        if (mode !== 'linked') throw new AttachmentFileError('Save this website as a link.');
+        document = { ...common, provider: 'web', url: choice.url, originalName: 'Web link', mediaType: 'text/uri-list' };
+      } else {
+        const originalName = basename(choice.file);
+        const year = time.slice(0, 4);
+        if (mode === 'managed') {
+          const staging = await directory(await this.root(true), '.staging', true);
+          const extension = extname(originalName).slice(1).toLowerCase();
+          const relativePath = managedPath(this.storageId, Number(year), operationId, extension);
+          const stage = join(staging, year + '-' + basename(relativePath));
+          const active = this.active;
+          const { byteCount, sha256, mediaType } = await inspectFile(choice.file, { path: stage, created: () => active.stage = stage });
+          await syncDirectory(staging);
+          const copy = await inspectFile(stage);
+          if (copy.byteCount !== byteCount || copy.sha256 !== sha256) throw new Error('Copy verification failed.');
+          content = this.book(session).contents.find(item => item.sha256 === sha256);
+          if (content) {
+            const existing = await inspectFile(await this.location(content));
+            if (existing.sha256 !== sha256 || existing.byteCount !== content.byteCount) {
+              throw new AttachmentFileError('The stored copy has changed. Recover it before reusing it.');
+            }
+          } else {
+            content = { id: operationId, relativePath, byteCount, sha256 };
+            const folder = await directory(await this.root(), year, true);
+            // Exclusive publication. The second name of this inode is the recovery journal.
+            await link(stage, join(folder, basename(relativePath)));
+            await syncDirectory(folder);
+          }
+          document = { ...common, originalName, mediaType, provider: 'managed', contentId: content.id };
+        } else {
+          const { mediaType, byteCount, sha256 } = await inspectFile(choice.file);
+          document = { ...common, originalName, mediaType, byteCount, sha256, provider: 'file', filePath: choice.file };
+        }
+      }
+      this.book(session);
+      validateAttachments({ storageId: this.storageId, contents: content ? [content] : [], documents: [document], links: [] }, new Set());
+      return { operationId, document, content: content && { ...content } };
+    } catch (error) {
+      await this.finish(session, operationId).catch(() => undefined);
+      if (error instanceof AttachmentFileError) throw error;
+      throw new Error('Cannot save this attachment. Check the location, file type, permissions and available disk space.');
+    }
+  }
+
+  async finish(session: string, operationId: string) {
+    if (session !== this.session || operationId !== this.active?.id) throw new Error('Unknown attachment operation.');
+    try {
+      if (this.active.stage) await this.cleanup(basename(this.active.stage));
+    } finally { this.active = undefined; }
+  }
+
+  private async recover() {
+    let names: string[];
+    try { names = await readdir(await directory(await this.root(), '.staging')); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names) await this.cleanup(name);
+  }
+
+  private async cleanup(name: string) {
+    const match = /^(\d{4})-([a-f0-9-]{36})\.([a-z0-9]{1,12})$/.exec(name);
+    if (!match) return;
+    const [, year, id, extension] = match;
+    const relative = managedPath(this.storageId, Number(year), id, extension);
+    const root = await this.root();
+    const staging = await directory(root, '.staging');
+    const stage = join(staging, name);
+    const stat = await lstat(stage, { bigint: true }).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+    if (!stat?.isFile()) return;
+    try {
+      const folder = await directory(root, year);
+      const file = join(folder, basename(relative));
+      const published = await lstat(file, { bigint: true });
+      if (published.isFile() && published.ino === stat.ino && published.dev === stat.dev &&
+          !this.book(this.session).contents.some(item => item.relativePath === relative)) {
+        await unlink(file);
+        await syncDirectory(folder);
+      }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    await unlink(stage);
+    await syncDirectory(staging);
+  }
+
+  async verify(session: string, documentId: string): Promise<AttachmentCheck> {
+    const graph = this.book(session);
+    const doc = graph.documents.find(item => item.id === documentId);
+    if (!doc || !graph.links.some(l => l.documentId === documentId)) throw new Error('Document is no longer attached.');
+    if (doc.provider === 'web') return 'unavailable'; // Never fetch a URL in the background.
+    const item = doc.provider === 'managed' ? graph.contents.find(c => c.id === doc.contentId) : doc;
+    if (!item) return 'missing';
+    try {
+      const file = 'relativePath' in item ? await this.location(item) : item.filePath;
+      const result = await inspectFile(file);
+      if (!item.sha256) return 'unavailable';
+      return result.sha256 === item.sha256 && result.byteCount === item.byteCount ? 'verified' : 'changed';
+    } catch (error) {
+      if (error instanceof AttachmentFileError) return 'changed';
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unavailable';
+    }
+  }
+}
