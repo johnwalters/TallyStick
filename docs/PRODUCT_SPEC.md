@@ -672,10 +672,12 @@ The Schedule C-ready report starts from the same P/L result and then applies the
 
 A normal operational backup is a plain SQLite file named `tallystick-YYYY-MM-DD-HHMMSS.sqlite`. It contains every record currently stored in the company database, including accounts, transactions, splits, rules, mappings represented in database state, tax settings, and audit history. It is intentionally readable by standard SQLite tools.
 
-The application may also retain a distinct portable archive/export contract. An attachment-inclusive archive includes:
+Transactions support shared, ordered document references in every state. The desktop editor defaults to managed local copies. CSV and Excel use optional Attachment, numbered Attachment columns and AttachmentMode (linked by default, managed on request). A user must approve file reads. Missing documents allow relink, skip or explicit retention as unverified links. Pending rows and approved metadata commit together. Report detail provides read-only access. Document changes leave accounting calculations unchanged.
+
+**Create Complete Archive** produces a version 1 ZIP with extension `.tallybackup`. It includes:
 
 - SQLite company database.
-- Managed attachments and hashes.
+- Managed attachments, SHA-256 hashes and a verified documents.csv filename index. External references remain links unless the user approves archive-only collection.
 - Import mappings and source provenance stored outside the database, if any.
 - Bundle metadata, schema version, application version, creation timestamp, and integrity manifest.
 
@@ -699,7 +701,7 @@ Attempted and verified backup timestamps are stored separately.
 
 ### 15.3 Restore
 
-The user chooses a `.sqlite` backup. Restore opens and validates that file without modifying it. Before activation the application creates a verified timestamped safety backup of the current books. It then writes the selected bytes to a temporary file beside the configured live database, validates the temporary copy, atomically replaces the live database, and restarts. The active path does not change during restore. Any failure leaves the prior live database, selected backup, and configured paths unchanged.
+Inspect the selected SQLite snapshot or complete archive before activation. Default to a new book with separate storage. For replacement, confirm and verify a safety archive when managed files exist, otherwise a safety SQLite backup. Validate staged content and journal managed activation. Keep the source intact. Offer separate metadata-only recovery when files are unavailable. Never silently substitute an empty book.
 
 ### 15.4 Database locations and relocation
 

@@ -1,3 +1,4 @@
+import { FileAttachmentProvider, ManagedAttachmentProvider } from './attachment-providers';
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
@@ -265,7 +266,9 @@ export class AttachmentStore implements AttachmentStorage {
     if (state !== 'verified') throw new Error(state === 'changed' ? 'The document changed. Check it and choose Replace.' :
       'The file is unavailable. Reconnect the drive, choose Relink or recover the original from an archive.');
     const content = document.provider === 'managed' ? graph.contents.find(c => c.id === document.contentId) : undefined;
-    const file = document.provider === 'file' ? document.filePath : await this.location(content!);
+    const provider = document.provider === 'file' ? new FileAttachmentProvider(document.filePath) :
+      new ManagedAttachmentProvider(() => this.location(content!));
+    const file = await provider.resolve();
     const info = await inspectFile(file);
     if (info.mediaType !== document.mediaType || info.sha256 !== (content ?? document).sha256) throw new Error('The document changed. Choose Replace.');
     return { document, file, info };
@@ -282,7 +285,6 @@ export class AttachmentStore implements AttachmentStorage {
     try {
       const file = 'relativePath' in item ? await this.location(item) : item.filePath;
       const result = await inspectFile(file);
-      if (!item.sha256) return 'unavailable';
       return result.sha256 === item.sha256 && result.byteCount === item.byteCount ? 'verified' : 'changed';
     } catch (error) {
       if (error instanceof AttachmentFileError) return 'changed';

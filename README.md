@@ -118,6 +118,22 @@ Date,Description,Amount,Payee,Category
 
 The preview counts matches and identifies unknown, archived or ambiguous categories by row. Those rows enter Pending without a category if you continue. Valid file categories take precedence over rules. Leave the cell blank to use normal suggestions. You can change or clear a category before posting. Previously imported rows are unchanged.
 
+## Transaction attachments
+
+In the desktop app, select the paperclip beside a transaction. Choose **Add files** to save a managed copy, or clear **Save a copy with this book** to link to the original. Use **Paste link** for an HTTPS address. Select several transactions to attach one shared statement. Removing it from one transaction keeps the original and other links intact.
+
+Preview PDF, JPEG and PNG receipts in the viewer. Open trusted XLSX files in a spreadsheet app. If a linked file moves, reconnect its drive or use **Relink**. For websites that require sign-in, use **Open in browser**. Never paste passwords or temporary access tokens. Receipts are separate from the transaction amount, category and financial reports.
+
+CSV and Excel accept optional `Attachment`, `Attachment 2` and `AttachmentMode` columns. Local paths default to links. Choose the statement folder for relative paths, check each location and approve access. [Blank rental CSV](docs/TallyStick%20Rental%20Templates/Rental%20transactions%20-%20blank.csv) · [Category and attachment guide](docs/TallyStick%20Rental%20Templates/Rental%20CSV%20guide.txt)
+
+### Protect your receipts
+
+**Back Up Now** saves the SQLite database and references only. Use **Database → Create Complete Archive** after adding receipts. Choose **Review external files** to include specific linked files or direct web downloads. Uncollected links still need their originals. Collection changes only the archive copy. Budget space for the database, managed files, collected documents and extra temporary copies. Limits are 50 MiB per document, 512 MiB for the archived database, 10,000 entries and 10 GiB expanded.
+
+Keep the book’s sibling `Attachments` directory with it. Use **Move database** to relocate the book. Use **Restore from backup → Restore as new** to recover independently. For a SQLite snapshot with missing files, locate the original book folder, choose an archive or explicitly restore metadata only to a separate book.
+
+A `.tallybackup` is an **unencrypted ZIP**. Protect it like the original records. It can include names, paths, URLs and financial history. Hash checks detect damage but cannot authenticate the sender. To inspect a trusted archive manually, duplicate it, rename the copy to `.zip`, extract into a new private folder, and use `documents.csv` to match original names and transactions to stored files. Compare lengths and SHA-256 values with `manifest.json`. Use the app to restore the original archive.
+
 ## Local data and backups
 
 TallyStick does not require an HTTP service, bank credentials, analytics service, or cloud synchronization. Electron owns the local SQLite file and exposes a narrow typed bridge to the Angular application.
@@ -129,7 +145,7 @@ In **Database**, choose **Select database** to open an existing TallyStick `.sql
 Switching books never opens a folder picker. If the book has no backup folder, use **Choose folder** on the Transactions reminder after startup, or select **Later** and set it up under **Database**. **Back Up Now** creates a verified, timestamped copy. On macOS, `~/Library/Application Support/tallystick/database-locations.json` stores the active path, recent books and each book’s backup folder and latest verified backup. Existing settings migrate on startup.
 
 - **Move database** makes a safety backup and copies the active book to an unused location. The original remains available for recovery. Use a folder under `Books/` or Documents. Chromium manages `databases/` inside the app profile and may clear its contents.
-- **Restore from backup** replaces the active book after confirmation and a safety backup. The selected backup stays intact.
+- **Restore from backup** defaults to a new book. Replacing the active book requires confirmation and a verified safety copy. The selected backup stays intact.
 - If the active book is unavailable at startup, reconnect the drive and retry, locate the original, recover a verified backup into a new file, or quit. TallyStick will not initialize a blank replacement for a configured book.
 
 ## Completed Balance Sheet milestone

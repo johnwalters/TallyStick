@@ -8,7 +8,8 @@ import { APP_BUILD_NUMBER, APP_RELEASE_VERSION } from '../shared/app-build';
 import { ARCHIVE_FORMAT as format, ArchiveManifest, AttachmentGraph, managedPath } from '../shared/attachments';
 import { databaseAttachments, SCHEMA_9_VERSION } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { inspectFile } from './attachment-files';
-import { ArchiveOptions, download } from './archive-collection';
+import { FileAttachmentProvider, WebAttachmentProvider } from './attachment-providers';
+import { ArchiveOptions } from './archive-collection';
 import { digest, pack, Progress, unpack } from './archive-zip';
 
 export async function temporary<T>(work: (directory: string) => Promise<T>) {
@@ -96,7 +97,8 @@ export class BookArchive {
             let result;
             try {
               result = await temporary(async temp => {
-                const file = doc.provider === 'file' ? doc.filePath : await download(doc.url, temp, options.signal);
+                const provider = doc.provider === 'file' ? new FileAttachmentProvider(doc.filePath) : new WebAttachmentProvider(doc.url);
+                const file = await provider.resolve(temp, options.signal);
                 const staged = join(temp, 'source' + extname(file));
                 const info = await inspectFile(file, { path: staged, created() {} });
                 if (doc.sha256 && doc.sha256 !== info.sha256) throw new Error('Source changed.');

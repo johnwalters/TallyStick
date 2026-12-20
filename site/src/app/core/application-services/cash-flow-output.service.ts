@@ -318,6 +318,9 @@ type WorkbookCell = string | number | boolean;
  */
 export function cashFlowXlsx(report: CashFlowReport): Uint8Array {
   const workbook = XLSX.utils.book_new();
+  // SheetJS otherwise inherits custom formats from the last workbook read
+  // (including import previews and our own verification of style 165).
+  Object.assign(workbook, { SSF: { 0: 'General', 164: '$#,##0.00;[Red]-$#,##0.00' } });
   const statementRows: WorkbookCell[][] = [
     ['Report', 'Statement of Cash Flows'],
     ['Company legal name', workbookText(report.company.legalName)],

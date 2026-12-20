@@ -34,6 +34,9 @@
       </div>
     </div>
   </header>
+  @if (databaseLocations.desktopAvailable && !documents) {
+    <p class="data-safety-error" role="alert">Attachments unavailable. Check access to the Attachments folder beside your book, then reopen TallyStick. Your transactions are still available.</p>
+  }
 
   @if (workspaceView === 'TRANSACTIONS') {
   @if (databaseLocations.desktopAvailable && !databaseLocations.backupDirectory && !backupReminderDismissed) {

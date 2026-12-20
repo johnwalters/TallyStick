@@ -380,7 +380,7 @@ let documentBusy = false;
 let pendingStore: AttachmentStore | undefined;
 
 ipcMain.handle('documents', async (event, action: string, ...args: string[]) => {
-  if ((!ATTACHMENTS_ENABLED && !desktopSmokeMode) || !databaseStore || !mainWindow ||
+  if (!ATTACHMENTS_ENABLED || !databaseStore || !mainWindow ||
       event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
       changingBooks || restarting || documentBusy) throw new Error('Document service unavailable. Try again.');
   documentBusy = true;

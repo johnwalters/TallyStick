@@ -1,6 +1,6 @@
 # TallyStick transaction attachments and complete archives
 
-Implementation plan · December 19, 2026 · Recommended defaults
+Implementation plan · December 19, 2026 · Desktop feature enabled in ATT-07
 
 A user can open the evidence for a transaction without hunting through folders. A managed receipt survives removal of the original, a book move and restoration from a complete archive. A user who already organizes documents can keep links instead. The app always shows which files it protects.
 
@@ -55,18 +55,8 @@ Date,Description,Amount,Payee,Memo,Reference,Category,Attachment,AttachmentMode
 
 Keep Angular behind the application service interface. The UI uses an attachment facade and requests document actions by ID. The application coordinates authorization, audit and persistence. Electron owns file dialogs, filesystem operations, network retrieval and external opening through a narrow preload bridge. Browser tests use an in-memory provider.
 
-Illustrative provider boundary, with asynchronous results and cancellation for long operations.
+The implemented AttachmentProvider resolves an approved source in the host. ManagedAttachmentProvider locates book-owned content, FileAttachmentProvider holds a local path and WebAttachmentProvider holds an HTTPS location. Verification, sandboxed preview and collection are shared host operations. The viewer receives bytes for one verified document. It has no filesystem bridge.
 
-```ts
-interface AttachmentProvider {
-  kind: 'managed' | 'file' | 'web';
-  resolve(ref: AttachmentRef, intent: UserIntent): Promise<DocumentInfo>;
-  preview(ref: AttachmentRef, signal: AbortSignal): Promise<PreviewHandle>;
-  collect(ref: AttachmentRef, signal: AbortSignal): Promise<StagedCopy>;
-}
-```
-
-- **ManagedAttachmentProvider** reads verified, book-owned content. **FileAttachmentProvider** holds a local path. **WebAttachmentProvider** holds an HTTPS URL. The last two share a location-reference model. A preview handle grants temporary read access to one resource. Revoke on close, cancellation or book switch.
 - Add application commands for list, attach, bulk attach, replace, detach, relink, open, verify, create archive and restore. Require the current book session and revision for writes. Resolve the authorized reference in the host. Never expose a general file-read, URL-fetch or shell command to the renderer.
 - Add a versioned migration from schema 8 to the next available schema, currently 9. Start existing books with zero attachments. Back up and verify before migration. Update shared schema constants, native validation, portable serialization, repository parity and future-version rejection together.
 - Store a stable book storage ID, document records, managed content records and transaction-document links. Document fields include UUID, provider, original filename, media type, byte count, created/modified UTC, optional verified SHA-256 and a provider-specific locator. Enforce exactly one applicable locator. Managed hashes and sizes are required. Web links can have unknown size and hash.
@@ -114,7 +104,7 @@ Each phase ends with tested behavior. Keep incomplete document features disabled
 - [x] **ATT-04 · Transaction UI.** Add paperclips, editor, previews and relinking. Test new and posted rows, keyboard access, background drags, missing drives, unsupported formats, web failures and switching books while viewing.
 - [x] **ATT-05 · Import.** Support optional CSV and Excel columns, approval and issue resolution. Test relative and absolute paths, commas, duplicate filenames, untrusted inputs, wrong destinations, Clear upload, retry and existing files without attachments.
 - [x] **ATT-06 · Release proof.** Exercise large archives, disk-full and interrupted operations, malformed archives, missing files and two books sharing a parent folder. Compare P&L, Balance Sheet and Cash Flow before and after attachment-only changes. Confirm one transaction can lose a link without affecting another.
-- [ ] **ATT-07 · Documentation and rollout.** Update product spec, architecture, backup decision record, README, rental CSV template and category guide. Explain provider choices, protection limits, backup size, recovery, privacy and manual extraction. Record exact build and test evidence before enabling.
+- [x] **ATT-07 · Documentation and rollout.** Update product spec, architecture, backup decision record, README, rental CSV template and category guide. Explain provider choices, protection limits, backup size, recovery, privacy and manual extraction. Record exact build and test evidence before enabling.
 
 Run from site: `npm run test:ci`, `npm run build`, `npm run test:desktop-host`, `npm run desktop:smoke` and `git diff --check`. Register new native suites in the desktop test command. Extend smoke coverage to attach, preview, archive and restore in isolated temporary books. Use synthetic documents only. Confirm packaged macOS behavior with a disconnected external drive.
 
@@ -163,3 +153,11 @@ CSV and Excel support optional numbered columns, approval, folder selection, rel
 ## ATT-06 verification
 
 Isolated darwin-arm64 TallyStick v0.4.1.0014, Electron 43.3.0, schema 9, 1.46 MB initial bundle. The 364 browser tests and 77 production fixtures passed on rerun (intermittent Cash Flow XLSX byte equality failure). All 38 host tests passed including 50 MiB streaming, sibling books, simulated ENOSPC, interrupted activation, missing documents and malformed archives. npm run desktop:smoke exercised the renderer and viewer. After building both targets, node scripts/package-desktop.mjs --smoke exercised the packaged app in a temporary profile. It imported synthetic managed and linked receipts, removed the source to simulate a disconnected drive, verified availability, rendered a PDF and restored a complete archive. No physical drive was disconnected. macOS logged a sandbox extension warning during temporary bundle launch. No installed package or live book was used.
+
+## ATT-07 verification
+
+Enabled desktop attachments and confirmed the production path without a renderer smoke override. Updated the README, product specification, architecture, ADR-004, tracker and rental template. The four CSV examples match the ten-column header. Desktop host tests passed 38/38. Browser tests passed 364/364 and the production fixture gate passed 77/77 twice after isolating Cash Flow XLSX formats from earlier spreadsheet reads. The final regression exercises a custom spreadsheet format between exports. TypeScript, dependency checks, production build (1.46 MB initial), isolated Electron and temporary macOS arm64 package v0.4.1.0014 passed. The package test simulates unavailable originals and removes its temporary bundle. No installer was published.
+
+## ATT-07 verification
+
+Enabled desktop attachments and confirmed the production path without a renderer smoke override. Updated the README, product specification, architecture, ADR-004, tracker and rental template. The four CSV examples match the ten-column header. Desktop host tests passed 38/38. Browser tests passed 364/364 and the production fixture gate passed 77/77 twice after isolating Cash Flow XLSX formats from earlier spreadsheet reads. The final regression exercises a custom spreadsheet format between exports. TypeScript, dependency checks, production build (1.46 MB initial), isolated Electron and temporary macOS arm64 package v0.4.1.0014 passed. The package test simulates unavailable originals and removes its temporary bundle. No installer was published.

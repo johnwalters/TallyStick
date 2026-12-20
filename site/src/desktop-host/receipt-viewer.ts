@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from './archive-zip';
 import { temporary } from './book-archive';
-import { download } from './archive-collection';
+import { WebAttachmentProvider } from './attachment-providers';
 import { inspectFile } from './attachment-files';
 import { AttachmentStore } from './attachment-store';
 
@@ -55,7 +55,7 @@ export async function viewReceipt(store: AttachmentStore, id: string, action: st
     if (action !== 'preview') throw new Error('Web links have no local file.');
     return temporary(async folder => {
       try {
-        const local = await download(document.url, folder);
+        const local = await new WebAttachmentProvider(document.url).resolve(folder);
         await display(local, await inspectFile(local), parent);
       } catch { throw new Error('Preview unavailable. Check your connection or open the link in your browser to sign in.'); }
     });

@@ -231,7 +231,9 @@ Electron is the natural TypeScript-oriented candidate because it can host Angula
 | Audit time | UTC timestamp | Consistent ordering of application events. |
 | Identity | Application-generated opaque identifiers | Records are not coupled to SQLite row-number behavior. |
 | Original source | Immutable normalized source fields plus import-batch reference | Edited accounting values remain traceable to imported data. |
-| Attachments | Managed local files with database metadata and hashes | Keeps the database focused while preserving backup integrity. |
+| Attachments | Schema 9 document, content, book and transaction link tables | Store managed hashes separately from file paths and HTTPS links. |
+
+The renderer uses AttachmentCommands. Electron resolves document IDs through book-scoped storage and managed, local or web providers. Only the host handles file approval, staging, network requests and external apps. A sandboxed viewer renders verified bytes. Managed storage uses Attachments/&lt;storage UUID&gt;/&lt;year&gt;/&lt;content UUID&gt;.&lt;extension&gt; beside the database. Immutable files are published before SQLite references commit. Recovery checks the authoritative graph before removing abandoned staged files. Archive restoration and moves use fresh storage identities.
 
 **No speculative SQL Server layer**
 
@@ -459,7 +461,7 @@ Select the presentation-state convention used inside feature facades. This is a 
 
 **Backup bundle format**
 
-Define how the SQLite database, attachments, metadata, and integrity manifest are packaged and restored as one recoverable local backup.
+Resolved in [ADR-004](../decisions/ADR-004-backup-bundle.md).
 
 **Test runner and coverage enforcement**
 

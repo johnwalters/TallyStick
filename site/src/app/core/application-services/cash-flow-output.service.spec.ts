@@ -209,6 +209,12 @@ describe('Cash Flow CSV output', () => {
       { ...base.classifications[0], accountRole: 'CHART' as const, accountId: 'm-account', accountPath: 'İnvoice' },
     ];
     const first = cashFlowXlsx(reportFixture({ classifications }));
+    // Simulate a spreadsheet import with a custom currency format between exports.
+    const imported = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet([[1]]);
+    sheet['A1'].z = '0.00000 "units"';
+    XLSX.utils.book_append_sheet(imported, sheet, 'Import');
+    XLSX.read(XLSX.write(imported, {type: 'array', bookType: 'xlsx'}), {type:'array'});
     const second = cashFlowXlsx(reportFixture({ classifications: [...classifications].reverse() }));
     expect(Array.from(second)).toEqual(Array.from(first));
     const rows = XLSX.utils.sheet_to_json<unknown[]>(XLSX.read(first, { type: 'array' }).Sheets['Cash Flow Classifications'], { header: 1, defval: '', raw: true });

@@ -1,16 +1,11 @@
-import type { AttachmentDocument, AttachmentLink, AttachmentLocator, ArchiveManifest } from '../../../shared/attachments';
+import type { AttachmentDocument, AttachmentLink, AttachmentLocator } from '../../../shared/attachments';
 import type { DatabaseRevision } from '../domain-model/balance-sheet.types';
 
-export interface PreviewHandle {
-  token: string;
-  mediaType: string;
-}
-
+// Native providers resolve one approved source into a local file. Only the
+// host has the private staging directory and the managed storage resolver.
 export interface AttachmentProvider {
   readonly kind: AttachmentLocator['provider'];
-  resolve(reference: AttachmentLocator, intent: 'preview' | 'open' | 'verify' | 'collect'): Promise<AttachmentDocument>;
-  preview(reference: AttachmentLocator, signal: AbortSignal): Promise<PreviewHandle>;
-  collect(reference: AttachmentLocator, signal: AbortSignal): Promise<{ stagedToken: string }>;
+  resolve(stagingDirectory: string, signal?: AbortSignal): Promise<string>;
 }
 
 export interface AttachmentContext {
@@ -35,12 +30,4 @@ export interface AttachmentCommands {
   list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument; shared: number; size?: number }[]>;
   change(context: AttachmentContext, change: AttachmentChange): Promise<DatabaseRevision>;
   verify(documentId: string): Promise<'verified' | 'changed' | 'missing' | 'unavailable'>;
-}
-
-export interface AttachmentApplication extends AttachmentCommands {
-  preview(documentId: string, signal: AbortSignal): Promise<PreviewHandle>;
-  releasePreview(token: string): void;
-  open(documentId: string, action: 'open' | 'reveal'): Promise<void>;
-  createArchive(context: AttachmentContext, collectExternal: boolean, signal: AbortSignal): Promise<ArchiveManifest>;
-  restoreArchive(context: AttachmentContext, archiveToken: string, mode: 'new' | 'replace'): Promise<void>;
 }
