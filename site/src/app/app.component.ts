@@ -1143,13 +1143,25 @@ export class AppComponent {
 
   async chooseBackupDirectory(): Promise<void> {
     const locations = await this.backupFacade.chooseBackupDirectory();
-    if (this.backupFacade.error()) { this.statusMessage = this.backupFacade.error()!; return; }
+    if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
     if (locations?.backupDirectory) this.statusMessage = `Backup folder set to ${locations.backupDirectory}.`;
+  }
+
+  get archiveProgress() { return this.backupFacade.progress(); }
+  cancelArchive() { this.backupFacade.cancelArchive(); }
+
+  async createArchive(): Promise<void> {
+    const result = await this.backupFacade.createArchive();
+    if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
+    if (result) {
+      this.statusTone = 'SUCCESS';
+      this.statusMessage = result.linkedOnly ? 'Archive verified. External links still needed: ' + result.linkedOnly : 'Archive verified with all documents included.';
+    }
   }
 
   async backupDatabaseNow(): Promise<void> {
     const result = await this.backupFacade.backupNow();
-    if (this.backupFacade.error()) { this.statusMessage = this.backupFacade.error()!; return; }
+    if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
     if (result) this.statusMessage = `Verified database backup created: ${result.path}`;
   }
 
@@ -1163,13 +1175,13 @@ export class AppComponent {
   async relocateCurrentDatabase(): Promise<void> {
     if (!window.confirm('Move the current database? A verified safety backup will be created first. The application will restart after the new database is validated.')) return;
     const result = await this.backupFacade.relocateCurrentDatabase();
-    if (this.backupFacade.error()) { this.statusMessage = this.backupFacade.error()!; return; }
+    if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
     if (result) this.statusMessage = `Current database moved to ${result.path}. Restarting…`;
   }
 
   async restoreDatabaseBackup(): Promise<void> {
     const result = await this.backupFacade.restoreDatabaseBackup();
-    if (this.backupFacade.error()) { this.statusMessage = this.backupFacade.error()!; return; }
+    if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
     if (result) this.statusMessage = `Restored the database from a verified backup. Restarting…`;
   }
 

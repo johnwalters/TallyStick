@@ -19,6 +19,13 @@ const bridge: LocalAccountingBridge = {
   databaseLifecycle: {
     getLocations: () => ipcRenderer.invoke('database-lifecycle:get-locations'),
     chooseBackupDirectory: () => ipcRenderer.invoke('database-lifecycle:choose-backup-directory'),
+    createArchive: () => ipcRenderer.invoke('archive:create'),
+    cancelArchive: () => ipcRenderer.send('archive:cancel'),
+    onArchiveProgress: handler => {
+      const listener = (_: Electron.IpcRendererEvent, text: string) => handler(text);
+      ipcRenderer.on('archive:progress', listener);
+      return () => ipcRenderer.removeListener('archive:progress', listener);
+    },
     backupNow: () => ipcRenderer.invoke('database-lifecycle:backup-now'),
     selectDatabase: recent => ipcRenderer.invoke('database-lifecycle:select', recent),
     relocateCurrentDatabase: () => ipcRenderer.invoke('database-lifecycle:relocate'),

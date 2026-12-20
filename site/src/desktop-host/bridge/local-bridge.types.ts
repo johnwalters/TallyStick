@@ -14,11 +14,18 @@ export interface LocalAccountingBridge {
       currentDatabasePath: string;
       recentDatabases?: { path: string; name: string }[];
       backupDirectory?: string;
+      latestVerifiedArchivePath?: string;
+      latestVerifiedArchiveAtUtc?: string;
+      archiveLinkedOnly?: number;
+      managedFiles?: number;
       latestVerifiedBackupPath?: string;
       latestVerifiedBackupAtUtc?: string;
       backupTimeZone?: string;
     }>;
     chooseBackupDirectory(): Promise<{ currentDatabasePath: string; backupDirectory?: string; latestVerifiedBackupPath?: string; latestVerifiedBackupAtUtc?: string; backupTimeZone?: string } | undefined>;
+    createArchive(): Promise<{ operation: 'ARCHIVE'; path: string; completedAtUtc: string; restartRequired: boolean; linkedOnly: number } | undefined>;
+    cancelArchive(): void;
+    onArchiveProgress(handler: (text: string) => void): () => void;
     backupNow(): Promise<{ operation: 'BACKUP'; path: string; completedAtUtc: string; restartRequired: boolean }>;
     selectDatabase(recent?: string): Promise<{ operation: 'SELECT'; path: string; completedAtUtc: string; safetyBackupPath?: string; restartRequired: boolean } | undefined>;
     relocateCurrentDatabase(): Promise<{ operation: 'RELOCATE'; path: string; completedAtUtc: string; safetyBackupPath?: string; restartRequired: boolean } | undefined>;

@@ -73,6 +73,17 @@ export class BackupFacade {
     });
   }
 
+  readonly progress = signal('');
+  cancelArchive() { this.application.cancelArchive(); }
+
+  private async withProgress(work: () => Promise<DatabaseFileOperationResult | undefined>) {
+    const unsubscribe = this.application.onArchiveProgress(text => this.progress.set(text));
+    try { return await this.runOperation(work); }
+    finally { unsubscribe(); this.progress.set(''); }
+  }
+
+  createArchive() { return this.withProgress(() => this.application.createArchive()); }
+
   async backupNow(): Promise<DatabaseFileOperationResult | undefined> {
     return this.runOperation(() => this.application.backupDatabaseNow());
   }
@@ -86,7 +97,7 @@ export class BackupFacade {
   }
 
   async restoreDatabaseBackup(): Promise<DatabaseFileOperationResult | undefined> {
-    return this.runOperation(() => this.application.restoreDatabaseBackup());
+    return this.withProgress(() => this.application.restoreDatabaseBackup());
   }
 
   private async runOperation(operation: () => Promise<DatabaseFileOperationResult | undefined>): Promise<DatabaseFileOperationResult | undefined> {

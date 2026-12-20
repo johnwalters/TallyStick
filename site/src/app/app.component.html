@@ -503,7 +503,7 @@
   @if (workspaceView === 'DATA') {
   <section id="data-workspace" class="data-safety-workspace workspace-panel" role="tabpanel" aria-labelledby="data-workspace-tab">
     <header class="data-safety-heading">
-      <div><p class="eyebrow">04 · DATA SAFETY</p><h2>Database and backups</h2><p>Plain SQLite backups stay local and can be inspected with standard SQLite tools.</p></div>
+      <div><p class="eyebrow">04 · DATA SAFETY</p><h2>Database and backups</h2><p>Back Up Now saves the database and document references only. Create Complete Archive includes managed files.</p></div>
       <span class="database-mode" [class.unavailable]="!databaseLocations.desktopAvailable">{{ databaseLocations.desktopAvailable ? 'Desktop SQLite active' : 'Desktop application required' }}</span>
     </header>
 
@@ -531,14 +531,22 @@
         </div>
       }
       <div class="location-row"><div><span>Backup folder</span><strong>{{ databaseLocations.backupDirectory || 'Not configured' }}</strong><small>This folder and the latest verified backup are saved separately for each database.</small></div><button type="button" class="quiet-button" (click)="chooseBackupDirectory()" [disabled]="!databaseLocations.desktopAvailable || databaseOperationBusy">Choose folder</button></div>
+      <div class="location-row latest-backup"><div><span>Latest verified complete archive</span><strong>{{ databaseLocations.latestVerifiedArchivePath || 'No verified archive recorded' }}</strong><small>{{ databaseLocations.latestVerifiedArchiveAtUtc }} @if (databaseLocations.archiveLinkedOnly) { · {{ databaseLocations.archiveLinkedOnly }} external links still require their originals. }</small></div></div>
+      @if (databaseLocations.managedFiles && !databaseLocations.latestVerifiedArchivePath) {
+        <p class="data-safety-error" role="alert">Your managed documents have no complete archive yet. Create one to protect the files.</p>
+      }
       <div class="location-row latest-backup"><div><span>Latest verified backup</span><strong>{{ databaseLocations.latestVerifiedBackupPath || 'No verified backup recorded' }}</strong><small>{{ databaseLocations.latestVerifiedBackupAtUtc || 'Back Up Now records the first successful backup.' }}</small></div></div>
     </div>
 
     <div class="data-safety-actions">
       <button type="button" class="primary-button" (click)="backupDatabaseNow()" [disabled]="!databaseLocations.desktopAvailable || !databaseLocations.backupDirectory || databaseOperationBusy">Back Up Now</button>
-      <button type="button" class="quiet-button" (click)="restoreDatabaseBackup()" [disabled]="!databaseLocations.desktopAvailable || !databaseLocations.backupDirectory || databaseOperationBusy">Restore from backup</button>
+      <button type="button" class="quiet-button" (click)="createArchive()" [disabled]="!databaseLocations.desktopAvailable || !databaseLocations.backupDirectory || databaseOperationBusy">Create Complete Archive</button>
+      <button type="button" class="quiet-button" (click)="restoreDatabaseBackup()" [disabled]="!databaseLocations.desktopAvailable || databaseOperationBusy">Restore from backup</button>
     </div>
-    <p class="data-safety-note">Restore and relocation first create a verified safety backup. Restore copies the selected backup into the live location and never modifies the selected backup file. The application restarts after activation.</p>
+    @if (archiveProgress) {
+      <p role="status">{{ archiveProgress }} <button type="button" class="quiet-button" (click)="cancelArchive()">Cancel</button></p>
+    }
+    <p class="data-safety-note">Archives are unencrypted. Keep them private. Restore opens a new book by default. Replacing or moving a book requires a verified safety copy. TallyStick restarts after activation.</p>
     @if (databaseOperationError) { <p class="data-safety-error" role="alert">{{ databaseOperationError }}</p> }
   </section>
   }

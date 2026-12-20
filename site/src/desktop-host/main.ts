@@ -1,3 +1,5 @@
+import { backupFilters, createWithApproval, restoreWithApproval } from './archive-dialogs';
+import type { Progress } from './archive-zip';
 import { AttachmentStore } from './attachment-store';
 import { chooseBook, recoverDatabase } from './book-dialogs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions } from 'electron';
@@ -357,7 +359,12 @@ ipcMain.on('sqlite:write-sync', (event, bytes: Uint8Array) => {
   }
 });
 ipcMain.handle('sqlite:close', () => { databaseStore?.close(); databaseStore = undefined; });
-ipcMain.handle('database-lifecycle:get-locations', () => requireDatabaseLifecycle().locations());
+ipcMain.handle('database-lifecycle:get-locations', async () => {
+  const manager = requireDatabaseLifecycle();
+  const locations = await manager.locations();
+  const bytes = databaseStore?.exportBytes();
+  return { ...locations, managedFiles: bytes?.length ? manager.coverage(bytes).managedFiles : 0 };
+});
 let changingBooks = false;
 async function exclusive<T>(work: () => Promise<T>): Promise<T> {
   if (changingBooks || restarting) throw new Error('A database operation is already in progress.');
@@ -381,6 +388,18 @@ ipcMain.handle('database-lifecycle:choose-backup-directory', () => exclusive(asy
   return requireDatabaseLifecycle().setBackupDirectory(result.filePaths[0]);
 }));
 ipcMain.handle('database-lifecycle:backup-now', () => exclusive(() => requireDatabaseLifecycle().backup(requireDatabaseBytes())));
+let archiveController: AbortController | undefined;
+async function archiveOperation<T>(work: (progress: Progress) => Promise<T>) {
+  return exclusive(async () => {
+    archiveController = new AbortController();
+    try {
+      return await work({ signal: archiveController.signal, report: text => mainWindow?.webContents.send('archive:progress', text) });
+    } finally { archiveController = undefined; }
+  });
+}
+ipcMain.on('archive:cancel', () => archiveController?.abort());
+ipcMain.handle('archive:create', () => archiveOperation(progress =>
+  createWithApproval(requireDatabaseLifecycle(), dialog, requireDatabaseBytes(), progress)));
 ipcMain.handle('database-lifecycle:relocate', () => exclusive(async () => {
   const current = await requireDatabaseLifecycle().locations();
   const result = await dialog.showSaveDialog({
@@ -391,30 +410,20 @@ ipcMain.handle('database-lifecycle:relocate', () => exclusive(async () => {
   if (result.canceled || !result.filePath) return undefined;
   const bytes = requireDatabaseBytes();
   const operation = await requireDatabaseLifecycle().relocate(bytes, result.filePath);
-  databaseStore?.open(bytes, operation.path);
+  databaseStore?.open(await fs.readFile(operation.path), operation.path);
   if (!desktopSmokeMode) scheduleRestart();
   return operation;
 }));
-ipcMain.handle('database-lifecycle:restore', () => exclusive(async () => {
-  const current = await requireDatabaseLifecycle().locations();
+ipcMain.handle('database-lifecycle:restore', () => archiveOperation(async progress => {
+  const manager = requireDatabaseLifecycle();
   const result = await dialog.showOpenDialog({
-    title: 'Choose Accounting database backup to restore',
-    defaultPath: current.backupDirectory,
-    properties: ['openFile'],
-    filters: [{ name: 'SQLite database backup', extensions: ['sqlite'] }],
+    title: 'Choose a TallyStick backup', defaultPath: (await manager.locations()).backupDirectory,
+    properties: ['openFile'], filters: backupFilters,
   });
-  if (result.canceled || !result.filePaths[0]) return undefined;
-  const backup = await requireDatabaseLifecycle().inspect(result.filePaths[0], true);
-  const confirm = await dialog.showMessageBox({
-    type: 'warning', message: 'Replace the current book with the backup of ' + backup.name + '?',
-    detail: 'Current database\n' + current.currentDatabasePath + '\n\nSelected backup\n' + backup.target +
-      '\n\nTallyStick will make a safety backup first and restart after restoring. To switch companies instead, cancel and use Select database.',
-    buttons: ['Restore backup', 'Cancel'], defaultId: 1, cancelId: 1,
-  });
-  if (confirm.response !== 0) return;
-  const operation = await requireDatabaseLifecycle().restore(requireDatabaseBytes(), backup.target, backup.bytes);
-  const restoredBytes = new Uint8Array(await fs.readFile(operation.path));
-  databaseStore?.open(restoredBytes, operation.path);
+  if (result.canceled || !result.filePaths[0]) return;
+  const operation = await restoreWithApproval(manager, dialog, result.filePaths[0], app.getPath('documents'), requireDatabaseBytes(), progress);
+  if (!operation) return;
+  databaseStore?.open(await fs.readFile(operation.path), operation.path);
   if (!desktopSmokeMode) scheduleRestart();
   return operation;
 }));
@@ -455,6 +464,12 @@ void app.whenReady().then(async () => {
       });
       if (remains || !(await fs.stat(file)).isFile()) throw new Error('Attachment cleanup failed.');
       console.log('Desktop managed copy and abandoned save cleanup passed.');
+      const manager = requireDatabaseLifecycle();
+      const archive = await manager.createArchive(requireDatabaseBytes());
+      const preview = await manager.inspectArchive(archive.path);
+      const restored = await manager.restoreArchive(archive.path, preview.manifest, path.join(desktopSmokeUserData, 'Books', 'Smoke.sqlite'));
+      if ((await manager.startup()).file !== restored.path) throw new Error('Smoke archive restore failed.');
+      console.log('Desktop archive and separate restore passed.');
       app.exit(0);
     } catch (error) {
       console.error(error);

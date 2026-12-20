@@ -55,7 +55,7 @@ export interface ArchiveManifest {
   companyId: string;
   createdAtUtc: string;
   counts: { transactions: number; documents: number; links: number; managedFiles: number };
-  external: { collected: number; linkedOnly: number; unresolvedDocumentIds: string[] };
+  external: { sources: { documentId: string; provider: 'file' | 'web'; location: string }[]; collected: number; linkedOnly: number; unresolvedDocumentIds: string[] };
   files: { relativePath: string; byteCount: number; sha256: string }[];
 }
 

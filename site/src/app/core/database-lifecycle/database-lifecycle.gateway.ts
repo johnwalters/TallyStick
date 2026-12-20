@@ -4,6 +4,9 @@ import { DatabaseFileOperationResult, DatabaseLocations } from '../application-i
 interface DatabaseLifecycleBridge {
   getLocations(): Promise<Omit<DatabaseLocations, 'desktopAvailable'>>;
   chooseBackupDirectory(): Promise<Omit<DatabaseLocations, 'desktopAvailable'> | undefined>;
+  createArchive(): Promise<DatabaseFileOperationResult | undefined>;
+  cancelArchive(): void;
+  onArchiveProgress(handler: (text: string) => void): () => void;
   backupNow(): Promise<DatabaseFileOperationResult>;
   selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined>;
   relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined>;
@@ -13,6 +16,9 @@ interface DatabaseLifecycleBridge {
 export interface DatabaseLifecycleGateway {
   getLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
+  createArchive(): Promise<DatabaseFileOperationResult | undefined>;
+  cancelArchive(): void;
+  onArchiveProgress(handler: (text: string) => void): () => void;
   backupNow(): Promise<DatabaseFileOperationResult>;
   selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined>;
   relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined>;
@@ -31,6 +37,10 @@ export class DesktopDatabaseLifecycleGateway implements DatabaseLifecycleGateway
     const result = await bridge.chooseBackupDirectory();
     return result ? { ...result, desktopAvailable: true } : undefined;
   }
+
+  createArchive() { return this.requireBridge().createArchive(); }
+  cancelArchive() { this.requireBridge().cancelArchive(); }
+  onArchiveProgress(handler: (text: string) => void) { return this.bridge()?.onArchiveProgress?.(handler) ?? (() => {}); }
 
   async backupNow(): Promise<DatabaseFileOperationResult> {
     return this.requireBridge().backupNow();

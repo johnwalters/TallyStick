@@ -1103,6 +1103,7 @@ describe('AppComponent', () => {
       currentDatabasePath: '/books/tallystick.sqlite',
       recentDatabases: [{ name: 'Ramona', path: '/ramona/tallystick.sqlite' }],
       backupDirectory: '/backups',
+      latestVerifiedArchivePath: undefined as string | undefined,
       latestVerifiedBackupPath: undefined as string | undefined,
       latestVerifiedBackupAtUtc: undefined as string | undefined,
     };
@@ -1119,6 +1120,10 @@ describe('AppComponent', () => {
       databaseLifecycle: {
         getLocations: async () => locations,
         chooseBackupDirectory: async () => locations,
+        createArchive: async () => {
+          locations.latestVerifiedArchivePath = '/backups/archive.tallybackup';
+          return { operation: 'ARCHIVE', linkedOnly: 1, path: locations.latestVerifiedArchivePath, restartRequired: false };
+        },
         backupNow, selectDatabase,
         relocateCurrentDatabase: async () => undefined,
         restoreDatabaseBackup,
@@ -1152,6 +1157,12 @@ describe('AppComponent', () => {
     expect(backupNow).toHaveBeenCalled();
     expect(workspace.textContent).toContain('tallystick-2026-08-11-170405.sqlite');
     expect(fixture.componentInstance.statusMessage).toContain('Verified database backup created');
+    button('Create Complete Archive').click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(workspace.textContent).toContain('archive.tallybackup');
+    expect(workspace.textContent).toContain('tallystick-2026-08-11-170405.sqlite');
+    expect(fixture.componentInstance.statusMessage).toContain('External links still needed');
 
     (Array.from(workspace.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Restore from backup') as HTMLButtonElement).click();
     await fixture.whenStable();

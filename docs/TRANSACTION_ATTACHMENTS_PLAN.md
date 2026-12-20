@@ -110,7 +110,7 @@ Each phase ends with tested behavior. Keep incomplete document features disabled
 
 - [x] **ATT-01 · Contracts and migration.** Define provider, application and bridge contracts, storage layout and archive format. Verify migration from actual schema 8 fixtures, future-schema rejection, rollback and SQLite/in-memory parity. Reconcile the old P2-011 and P8 checklist claims against tests.
 - [x] **ATT-02 · Managed files and links.** Implement host services, audit and transaction associations. Test identical names, duplicate content, shared statements, failed saves, crash cleanup and a routine unrelated transaction save.
-- [ ] **ATT-03 · Backup and lifecycle.** Build archive creation, optional collection, verification, restore, move and recovery. Test a restore onto a clean machine with original folders unavailable. Verify collected links work offline and unchanged live links still point to the originals.
+- [x] **ATT-03 · Backup and lifecycle.** Build archive creation, optional collection, verification, restore, move and recovery. Test a restore onto a clean machine with original folders unavailable. Verify collected links work offline and unchanged live links still point to the originals.
 - [ ] **ATT-04 · Transaction UI.** Add paperclips, editor, previews and relinking. Test new and posted rows, keyboard access, background drags, missing drives, unsupported formats, web failures and switching books while viewing.
 - [ ] **ATT-05 · Import.** Support optional CSV and Excel columns, approval and issue resolution. Test relative and absolute paths, commas, duplicate filenames, untrusted inputs, wrong destinations, Clear upload, retry and existing files without attachments.
 - [ ] **ATT-06 · Release proof.** Exercise large archives, disk-full and interrupted operations, malformed archives, missing files and two books sharing a parent folder. Compare P&L, Balance Sheet and Cash Flow before and after attachment-only changes. Confirm one transaction can lose a link without affecting another.
@@ -147,3 +147,7 @@ Managed storage requires a filesystem supporting hard links and directory sync. 
 - Verification passed with 359 browser tests, 77 Cash Flow production acceptance tests, 30 desktop tests, production build, isolated Electron smoke, TypeScript and dependency checks.
 
 The storage injection token remains unprovided in production. No attachment operations are exposed through preload yet. ATT-03 must provide recovery before enabling user-facing writes. ATT-04 adds previews and UI. ATT-05 adds import.
+
+## ATT-03 verification
+
+Database now separates plain snapshots and verified ZIP archives. A synthetic rental restored to a fresh directory after deleting the original folders, including an approved linked PDF. Verified relocation, safety archives, failed saves, canceled backup, corrupted data and private migration from schema 8. The desktop suite passed 34 tests. The browser rerun passed 359 tests and 77 production fixtures. Electron smoke created and restored an archive. No live user data was used.

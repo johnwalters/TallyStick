@@ -1,3 +1,7 @@
+import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
+import { digest } from './archive-zip';
+import { managedPath } from '../shared/attachments';
+import { publicAddress } from './archive-collection';
 import { AttachmentStore } from './attachment-store';
 import { SqliteHostStore } from './sqlite-host-store';
 import { applySchema9Migration } from '../app/core/sqlite-gateway/schema-v9-migration';
@@ -506,14 +510,7 @@ for (const mode of ['original', 'backup']) {
   test('recovers missing folder via ' + mode + ' after retry and cancellation, retaining ledger and audit', async () => {
     const { root, settingsPath, activePath, manager } = await fixture();
     try {
-      const db = new (await sql()).Database(await databaseBytes('rental'));
-      db.run(`INSERT INTO financial_account(id,type,name,institution_or_entity,opening_balance_minor,opening_balance_date,
-        account_type,detail_type,classification_status,import_enabled,supported_source_kinds_json,opening_balance_source)
-        VALUES ('bank','BANK','Checking','Bank','0','2026-01-01','BANK','Checking','CONFIRMED',1,'["CSV"]','DERIVED_EQUITY');
-        INSERT INTO financial_account_cash_flow_classification VALUES ('bank','CASH','CASH_BALANCE','CONFIRMED','DEFAULT','Checking',NULL);
-        INSERT INTO transaction_record(id,account_id,posting_date,amount_minor,currency,raw_description,description,state,created_at_utc,modified_at_utc)
-        VALUES ('tx','bank','2026-01-02','12345','USD','rent','rent','PENDING','2026-01-02T00:00:00.000Z','2026-01-02T00:00:00.000Z');
-        INSERT INTO audit_event(id,timestamp_utc,operation,entity_type,entity_id) VALUES ('audit','2026-01-02T00:00:00.000Z','IMPORT','TRANSACTION','tx');`);
+      const db = await rental();
       const bytes = Buffer.from(db.export());
       db.close();
       await mkdir(path.dirname(activePath));
@@ -598,4 +595,129 @@ test('attachment sessions follow the authoritative SQLite image and expire on re
     host.close();
     await rm(setup.root, { recursive: true, force: true });
   }
+});
+
+async function rental() {
+  const db = new (await sql()).Database(await databaseBytes('rental'));
+      db.run(`INSERT INTO financial_account(id,type,name,institution_or_entity,opening_balance_minor,opening_balance_date,
+        account_type,detail_type,classification_status,import_enabled,supported_source_kinds_json,opening_balance_source)
+        VALUES ('bank','BANK','Checking','Bank','0','2026-01-01','BANK','Checking','CONFIRMED',1,'["CSV"]','DERIVED_EQUITY');
+        INSERT INTO financial_account_cash_flow_classification VALUES ('bank','CASH','CASH_BALANCE','CONFIRMED','DEFAULT','Checking',NULL);
+        INSERT INTO transaction_record(id,account_id,posting_date,amount_minor,currency,raw_description,description,state,created_at_utc,modified_at_utc)
+        VALUES ('tx','bank','2026-01-02','12345','USD','rent','rent','PENDING','2026-01-02T00:00:00.000Z','2026-01-02T00:00:00.000Z');
+        INSERT INTO audit_event(id,timestamp_utc,operation,entity_type,entity_id) VALUES ('audit','2026-01-02T00:00:00.000Z','IMPORT','TRANSACTION','tx');`);
+  return db;
+}
+
+async function archiveBook(t: import('node:test').TestContext) {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+  const db = await rental();
+  const base = path.dirname(setup.activePath);
+  const storage = databaseAttachments(db).storageId;
+  const id = crypto.randomUUID();
+  const relative = managedPath(storage, 2026, id, 'pdf');
+  const file = path.join(base, relative);
+  const external = path.join(await realpath(setup.root), 'bill.pdf');
+  const receipt = Buffer.from('%PDF-1.7 rent');
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, receipt);
+  await writeFile(external, '%PDF-1.7 tax');
+  db.run('INSERT INTO attachment_content VALUES (?,?,?,?)', [id, relative, receipt.length, digest(receipt)]);
+  const time = '2026-02-01T00:00:00.000Z';
+  for (const [order, provider] of ['managed','file','web'].entries()) {
+    const document = crypto.randomUUID();
+    db.run('INSERT INTO attachment_document VALUES (?,?,?,?,?,?,?,?,?,?,?)', [document, provider, 'rent.pdf','application/pdf', time, time,
+      order === 0 ? id : null, order === 1 ? external : null, order === 2 ? 'https://example.invalid/bill' : null, null, null]);
+    db.run('INSERT INTO transaction_attachment VALUES (?,?,?,NULL)', ['tx', document, order]);
+  }
+  const bytes = Buffer.from(db.export());
+  db.close();
+  await writeFile(setup.activePath, bytes);
+  return { ...setup, bytes, file, external, storage, receipt };
+}
+
+test('archive collects approved links only, survives missing originals and restores into isolated storage', async t => {
+  const { manager, activePath, root, bytes, storage } = await archiveBook(t);
+  const plain = await manager.backup(bytes);
+  const archived = await manager.createArchive(bytes, { approve: async doc => doc.provider === 'file' });
+  assert.deepEqual(await readFile(activePath), bytes);
+  const { manifest } = await manager.inspectArchive(archived.path);
+  assert.equal(manifest.external.collected, 1);
+  assert.equal(manifest.external.linkedOnly, 1);
+  assert.equal(manifest.counts.managedFiles, 2);
+  const locations = await manager.locations();
+  assert.equal(locations.latestVerifiedArchivePath, archived.path);
+  assert.equal(locations.latestVerifiedBackupPath, plain.path);
+  const original = await readFile(archived.path);
+  await rm(path.dirname(activePath), { recursive: true });
+  await rm(path.join(root, 'bill.pdf'));
+  const target = path.join(root, 'clean', 'book.sqlite');
+  await manager.restoreArchive(archived.path, manifest, target);
+  const reopened = await manager.startup();
+  assert.equal(reopened.file, target);
+  const db = new (await sql()).Database(reopened.bytes);
+  const graph = databaseAttachments(db);
+  assert.notEqual(graph.storageId, storage);
+  assert.equal(graph.links.length, 3);
+  assert.equal(graph.documents[2].provider, 'web');
+  assert.equal(db.exec('SELECT amount_minor FROM transaction_record')[0].values[0][0], '12345');
+  assert.equal(db.exec('SELECT id FROM audit_event')[0].values[0][0], 'audit');
+  for (const item of graph.contents) assert.equal(digest(await readFile(path.join(path.dirname(target), item.relativePath))), item.sha256);
+  db.close();
+  assert.deepEqual(await readFile(archived.path), original);
+  assert.equal((await manager.locations()).backupDirectory, undefined);
+});
+
+test('archive failures preserve the live book and last verified archive, relocation requires full safety', async t => {
+  const { manager, root, file, bytes, activePath, external } = await archiveBook(t);
+  const archive = await manager.createArchive(bytes);
+  const info = await manager.inspectArchive(archive.path);
+  assert.equal(info.manifest.external.linkedOnly, 2);
+  const damaged = await readFile(archive.path);
+  const offset = damaged.indexOf('%PDF-1.7 rent');
+  assert.ok(offset > 0);
+  damaged[offset] ^= 1;
+  const corrupt = path.join(root, 'bad.tallybackup');
+  await writeFile(corrupt, damaged);
+  await assert.rejects(manager.restoreArchive(corrupt, info.manifest, undefined, bytes));
+  await rm(external);
+  await assert.rejects(manager.createArchive(bytes, { approve: async () => true }), /Collection stopped/);
+  await assert.rejects(manager.createArchive(bytes, { signal: AbortSignal.abort() }));
+  await writeFile(file, '%PDF-1.7 changed');
+  const target = path.join(root, 'moved', 'new.sqlite');
+  await assert.rejects(manager.relocate(bytes, target), /rent.pdf/);
+  assert.equal((await manager.locations()).latestVerifiedArchivePath, archive.path);
+  assert.deepEqual(await readFile(activePath), bytes);
+  await assert.rejects(readFile(target), /ENOENT/);
+  assert.equal(publicAddress('127.0.0.1'), false);
+  assert.equal(publicAddress('169.254.169.254'), false);
+});
+
+test('moving and replacing a managed book verifies safety archives and preserves old files', async t => {
+  const { manager, root, bytes, file, receipt, activePath } = await archiveBook(t);
+  const moved = await manager.relocate(bytes, path.join(root, 'moved', 'live.sqlite'));
+  assert.match(moved.safetyBackupPath!, /\.tallybackup$/);
+  const { manifest } = await manager.inspectArchive(moved.safetyBackupPath!);
+  assert.deepEqual(await readFile(activePath), bytes);
+  assert.deepEqual(await readFile(file), receipt);
+  const snapshot = (await manager.startup()).bytes!;
+  const replaced = await manager.restoreArchive(moved.safetyBackupPath!, manifest, undefined, snapshot);
+  assert.notEqual(replaced.safetyBackupPath, moved.safetyBackupPath);
+  await manager.inspectArchive(replaced.safetyBackupPath!);
+  assert.equal(replaced.path, moved.path);
+  const db = new (await sql()).Database((await manager.startup()).bytes);
+  assert.deepEqual(await readFile(path.join(path.dirname(moved.path), databaseAttachments(db).contents[0].relativePath)), receipt);
+  db.close();
+});
+
+test('restores legacy SQLite by migrating a private image before activation', async t => {
+  const { root, manager, backupDirectory } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(backupDirectory, 'legacy.sqlite');
+  const bytes = await databaseBytes('legacy', 8);
+  await writeFile(source, bytes);
+  await manager.recoverBackup(source, path.join(root, 'new.sqlite'), bytes);
+  assert.equal(manager.schemaVersion((await manager.startup()).bytes!), 9);
+  assert.deepEqual(new Uint8Array(await readFile(source)), bytes);
 });

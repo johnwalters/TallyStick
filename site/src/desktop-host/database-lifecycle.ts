@@ -1,3 +1,10 @@
+import { migrateDatabase } from '../app/core/sqlite-gateway/migrate-database';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { ArchiveManifest } from '../shared/attachments';
+import { BookArchive, copyManaged } from './book-archive';
+import { ArchiveOptions } from './archive-collection';
+import { digest, Progress } from './archive-zip';
 import { SCHEMA_9_VERSION, validateSchema9Database } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -9,6 +16,9 @@ import { SCHEMA_8_VERSION, validateSchema8Database } from '../app/core/sqlite-ga
 export const DEFAULT_BACKUP_TIME_ZONE = 'UTC';
 
 interface BookSettings {
+  latestVerifiedArchivePath?: string;
+  latestVerifiedArchiveAtUtc?: string;
+  archiveLinkedOnly?: number;
   displayName?: string;
   originalPath?: string;
   backupDirectory?: string;
@@ -19,11 +29,12 @@ interface BookSettings {
 
 interface DatabaseLocationSettings {
   version: 2;
+  activation?: { target: string; digest: string; replace: boolean };
   currentDatabasePath: string;
   databases: Record<string, BookSettings>;
 }
 
-export interface DatabaseLocations {
+export interface DatabaseLocations extends BookSettings {
   recentDatabases: { path: string; name: string }[];
   originalPath?: string;
   currentDatabasePath: string;
@@ -49,6 +60,138 @@ export class DatabaseLifecycleManager {
     private readonly now: () => Date = () => new Date(),
     private readonly defaultBackupTimeZone = DEFAULT_BACKUP_TIME_ZONE,
   ) {}
+
+  private get archives() { return new BookArchive(this.sql, bytes => this.validateDatabase(bytes)); }
+
+  private graph(bytes: Uint8Array) {
+    return this.schemaVersion(bytes) === 9 ? this.archives.read(bytes, (_, graph) => graph) : undefined;
+  }
+
+  coverage(bytes: Uint8Array) {
+    const graph = this.graph(bytes);
+    const linked = new Set(graph?.links.map(l => l.documentId));
+    const external = graph?.documents.filter(d => linked.has(d.id) && d.provider !== 'managed') ?? [];
+    return { managedFiles: graph?.contents.length ?? 0, external: external.length,
+      size: (graph?.contents.reduce((n, c) => n + c.byteCount, 0) ?? 0) + external.reduce((n, d) => n + (d.byteCount ?? 0), 0) };
+  }
+
+  async createArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
+    const settings = await this.readSettings();
+    const book = settings.databases[settings.currentDatabasePath];
+    if (!book.backupDirectory) throw new Error('Choose a backup folder before creating an archive.');
+    const folder = await this.checkBackupFolder(book.backupDirectory, Object.keys(settings.databases));
+    await fs.mkdir(folder, { recursive: true });
+    const now = this.now();
+    const name = 'tallystick-' + this.backupStamp(now, book.backupTimeZone || this.defaultBackupTimeZone) + '-' + randomUUID() + '.tallybackup';
+    const target = path.join(folder, name);
+    const manifest = await this.archives.create(bytes, path.dirname(settings.currentDatabasePath), target, now, options);
+    const completedAtUtc = this.now().toISOString();
+    book.latestVerifiedArchivePath = target;
+    book.latestVerifiedArchiveAtUtc = completedAtUtc;
+    book.archiveLinkedOnly = manifest.external.linkedOnly;
+    await this.writeSettings(settings);
+    return { operation: 'ARCHIVE' as const, path: target, completedAtUtc, restartRequired: false, linkedOnly: manifest.external.linkedOnly };
+  }
+
+  private async safety(bytes: Uint8Array, reason: 'PRE_RESTORE' | 'PRE_RELOCATE') {
+    return this.graph(bytes)?.contents.length ? this.createArchive(bytes) : this.backup(bytes, reason);
+  }
+
+  async inspectArchive(source: string, progress: Progress = {}) {
+    return this.archives.inspect(source, async ({ name, manifest }) => ({ name, manifest }), progress);
+  }
+
+  async restoreArchive(source: string, expected: ArchiveManifest, destination?: string, current?: Uint8Array, progress: Progress = {}) {
+    return this.archives.inspect(source, async ({ folder, bytes, manifest, name }) => {
+      if (!isDeepStrictEqual(expected, manifest)) throw new Error('The archive changed. Select it again.');
+      const before = await this.readSettings();
+      if (!destination && !current) throw new Error('Choose a new database file.');
+      const target = destination ? await this.newTarget(destination, before) : before.currentDatabasePath;
+      const safety = destination ? undefined : await this.safety(current!, 'PRE_RESTORE');
+      const settings = await this.readSettings();
+      if (destination) settings.databases[target] = { displayName: name };
+      else settings.databases[target].displayName = name;
+      settings.currentDatabasePath = target;
+      await this.activate(bytes, folder, settings, !destination, false, progress);
+      return { operation: 'RESTORE' as const, path: target, safetyBackupPath: safety?.path, restartRequired: true, completedAtUtc: this.now().toISOString() };
+    }, progress);
+  }
+
+  private async newTarget(destination: string, settings: DatabaseLocationSettings) {
+    const target = await this.livePath(this.sqlitePath(destination), settings);
+    if (settings.databases[target]) throw new Error('Choose a new file for the restored book.');
+    await fs.lstat(target).then(() => { throw new Error('A file already exists there. Choose a new file (EEXIST).'); },
+      error => { if (error.code !== 'ENOENT') throw error; });
+    return target;
+  }
+
+  // Publish immutable files under a fresh storage identity before atomically
+  // installing their SQLite references. The old tree is never overwritten.
+  private stagedSnapshot(bytes: Uint8Array) {
+    this.validateDatabase(bytes);
+    if (this.schemaVersion(bytes) === CURRENT_SQLITE_SCHEMA_VERSION) return bytes;
+    const db = new this.sql.Database(new Uint8Array(bytes));
+    try {
+      db.run('PRAGMA foreign_keys=ON');
+      if (db.exec("SELECT name FROM sqlite_master WHERE type='trigger'")[0]) throw new Error('Unexpected database triggers.');
+      const ledger = (d: Database) => ['transaction_record', 'posting_split'].map(table =>
+        d.exec('SELECT id,amount_minor FROM ' + table + ' ORDER BY id')[0]?.values ?? []);
+      const before = ledger(db);
+      migrateDatabase(db);
+      const image = db.export();
+      this.archives.read(image, reopened => {
+        if (!isDeepStrictEqual(before, ledger(reopened))) throw new Error('Migration changed the ledger.');
+      });
+      return image;
+    } finally { db.close(); }
+  }
+
+  private async activate(bytes: Uint8Array, source: string, next: DatabaseLocationSettings, replace: boolean,
+    metadataOnly = false, progress: Progress = {}) {
+    const target = next.currentDatabasePath;
+    const graph = this.graph(bytes);
+    if (!graph?.contents.length) {
+      progress.signal?.throwIfAborted();
+      await this.writeVerifiedDatabase(target, bytes, replace);
+      if (!replace) await this.writeSettings(next);
+      return;
+    }
+    const storage = randomUUID();
+    const db = new this.sql.Database(new Uint8Array(bytes));
+    let image: Uint8Array;
+    try {
+      db.run('UPDATE attachment_book SET storage_id=?', [storage]);
+      for (const c of graph.contents) db.run('UPDATE attachment_content SET relative_path=? WHERE id=?',
+        [c.relativePath.replace(graph.storageId, storage), c.id]);
+      image = db.export();
+    } finally { db.close(); }
+    const result = this.graph(image)!;
+    const parent = path.dirname(target);
+    await fs.mkdir(parent, { recursive: true });
+    const base = await fs.realpath(parent);
+    const attachments = path.join(base, 'Attachments');
+    await fs.mkdir(attachments, { recursive: true, mode: 0o700 });
+    if (await fs.realpath(attachments) !== attachments) throw new Error('Choose a folder without an Attachments alias.');
+    const stage = await fs.mkdtemp(path.join(attachments, '.restore-'));
+    try {
+      if (!metadataOnly) {
+        await copyManaged(graph, await fs.realpath(source), stage, progress);
+        await fs.rename(path.join(stage, 'Attachments', graph.storageId), path.join(attachments, storage));
+        await copyManaged(result, base, undefined, progress);
+      }
+      progress.signal?.throwIfAborted();
+      const prior = await this.readSettings();
+      prior.activation = { target, digest: digest(image), replace };
+      await this.writeSettings(prior);
+      await this.writeVerifiedDatabase(target, image, replace);
+      // Replacement commits at atomic file rename. New books commit only at
+      // settings rename. A crash before that leaves the previous selection.
+      if (!replace) await this.writeSettings(next);
+      // For replacement the journal can be cleared at startup. Never report a
+      // failed restore after the live database has already been atomically swapped.
+      else await this.writeSettings(next).catch(() => undefined);
+    } finally { await fs.rm(stage, { recursive: true, force: true }); }
+  }
 
   async locations(): Promise<DatabaseLocations> {
     const { currentDatabasePath, databases } = await this.readSettings();
@@ -134,12 +277,13 @@ export class DatabaseLifecycleManager {
     const bytes = await fs.readFile(target);
     try { this.validateDatabase(bytes); }
     catch (error) { throw new Error('This file could not be verified. Choose a valid TallyStick database or a verified backup. ' + (error as Error).message); }
-    const db = new this.sql.Database(bytes);
+    const db = new this.sql.Database(new Uint8Array(bytes));
     try {
       const query = this.schemaVersion(bytes) >= 6 ? 'SELECT display_name FROM company_profile' : 'SELECT name FROM company';
       const name = String(db.exec(query)[0]?.values[0]?.[0] ?? '').trim();
       if (!name) throw new Error('The database has no company name.');
-      return { target, bytes, name };
+      const graph = this.graph(bytes);
+      return { target, bytes, name, managedFiles: graph?.contents.length ?? 0, transactions: graph ? Number(db.exec('SELECT count(*) FROM transaction_record')[0].values[0][0]) : undefined };
     } finally { db.close(); }
   }
 
@@ -152,6 +296,14 @@ export class DatabaseLifecycleManager {
     try {
       const book = await this.inspect(file);
       bytes = book.bytes;
+      if (settings.activation) {
+        const journal = settings.activation;
+        if (journal.replace && journal.target === file && digest(bytes) === journal.digest) {
+          const graph = this.graph(bytes);
+          if (graph) await copyManaged(graph, await fs.realpath(path.dirname(file)));
+        }
+        delete settings.activation;
+      }
       settings.databases[file].displayName = book.name;
     } catch (error) {
       if (existing || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -175,18 +327,16 @@ export class DatabaseLifecycleManager {
     return { operation: 'SELECT' as const, path: book.target, completedAtUtc: this.now().toISOString(), restartRequired: true };
   }
 
-  async recoverBackup(source: string, destination: string, expected: Uint8Array): Promise<void> {
+  async recoverBackup(source: string, destination: string, expected: Uint8Array, folder?: string, metadataOnly = false): Promise<void> {
     const book = await this.inspect(source, true);
     if (!book.bytes.equals(expected)) throw new Error('The backup changed. Choose it again.');
     const settings = await this.readSettings();
-    const target = await this.livePath(this.sqlitePath(destination), settings);
-    const previous = settings.databases[settings.currentDatabasePath];
-    if (target !== settings.currentDatabasePath && settings.databases[target]) throw new Error('Choose a new file for the recovered book.');
-    await this.writeVerifiedDatabase(target, book.bytes);
-    delete settings.databases[settings.currentDatabasePath];
-    settings.databases[target] = { ...previous, displayName: book.name };
+    const target = await this.newTarget(destination, settings);
+    const graph = this.graph(book.bytes);
+    if (graph?.contents.length && !folder && !metadataOnly) throw new Error('Locate the original book folder or choose a complete archive.');
+    settings.databases[target] = { displayName: book.name };
     settings.currentDatabasePath = target;
-    await this.writeSettings(settings);
+    await this.activate(this.stagedSnapshot(book.bytes), folder ?? path.dirname(source), settings, false, metadataOnly);
   }
 
   async backup(databaseBytes: Uint8Array, reason: 'MANUAL' | 'PRE_MIGRATION' | 'PRE_RELOCATE' | 'PRE_RESTORE' = 'MANUAL'): Promise<DatabaseFileOperationResult> {
@@ -219,13 +369,12 @@ export class DatabaseLifecycleManager {
     if (resolvedTarget === path.resolve(locations.currentDatabasePath)) throw new Error('The selected location is already the current database.');
     await fs.lstat(resolvedTarget).then(() => { throw new Error('A file already exists here. Use Select database to open it or choose a new location.'); },
       error => { if (error.code !== 'ENOENT') throw error; });
-    const safety = await this.backup(databaseBytes, 'PRE_RELOCATE');
-    await this.writeVerifiedDatabase(resolvedTarget, databaseBytes);
+    const safety = await this.safety(databaseBytes, 'PRE_RELOCATE');
     const settings = await this.readSettings();
     settings.databases[resolvedTarget] = { ...settings.databases[locations.currentDatabasePath], originalPath: locations.currentDatabasePath };
     delete settings.databases[locations.currentDatabasePath];
     settings.currentDatabasePath = resolvedTarget;
-    await this.writeSettings(settings);
+    await this.activate(databaseBytes, path.dirname(locations.currentDatabasePath), settings, false);
     return {
       operation: 'RELOCATE', path: resolvedTarget, completedAtUtc: this.now().toISOString(),
       safetyBackupPath: safety.path, restartRequired: true,
@@ -243,8 +392,12 @@ export class DatabaseLifecycleManager {
     const sourceBytes = new Uint8Array(await fs.readFile(sourcePath));
     if (expected && !Buffer.from(sourceBytes).equals(expected)) throw new Error('The backup changed. Select it again.');
     this.validateDatabase(sourceBytes);
-    const safety = await this.backup(currentDatabaseBytes, 'PRE_RESTORE');
-    await this.writeVerifiedDatabase(locations.currentDatabasePath, sourceBytes, true);
+    const graph = this.graph(sourceBytes);
+    if (graph?.contents.length && graph.storageId !== this.graph(currentDatabaseBytes)?.storageId) {
+      throw new Error('This snapshot needs a different document folder. Restore it separately or choose a complete archive.');
+    }
+    const safety = await this.safety(currentDatabaseBytes, 'PRE_RESTORE');
+    await this.activate(this.stagedSnapshot(sourceBytes), path.dirname(locations.currentDatabasePath), await this.readSettings(), true);
     return {
       operation: 'RESTORE', path: locations.currentDatabasePath, completedAtUtc: this.now().toISOString(),
       safetyBackupPath: safety.path, restartRequired: true,
@@ -254,7 +407,7 @@ export class DatabaseLifecycleManager {
   schemaVersion(bytes: Uint8Array): number {
     let database: Database | undefined;
     try {
-      database = new this.sql.Database(bytes);
+      database = new this.sql.Database(new Uint8Array(bytes));
       const rows = database.exec('SELECT version FROM schema_version')[0]?.values ?? [];
       if (rows.length !== 1) throw new Error(`SQLite schema_version must contain exactly one row; found ${rows.length}.`);
       return Number(rows[0]?.[0]);
@@ -266,7 +419,7 @@ export class DatabaseLifecycleManager {
   validateDatabase(bytes: Uint8Array): void {
     let database: Database | undefined;
     try {
-      database = new this.sql.Database(bytes);
+      database = new this.sql.Database(new Uint8Array(bytes));
       database.run('PRAGMA foreign_keys = ON;');
       const integrity = String(database.exec('PRAGMA integrity_check')[0]?.values[0]?.[0] ?? 'unknown');
       if (integrity.toLowerCase() !== 'ok') throw new Error(`SQLite integrity check failed: ${integrity}.`);
@@ -306,7 +459,9 @@ export class DatabaseLifecycleManager {
     const temporaryPath = path.join(path.dirname(resolvedTarget), `.${path.basename(resolvedTarget)}.${process.pid}.${Date.now()}.tmp`);
     try {
       await fs.writeFile(temporaryPath, bytes, { flag: 'wx', mode: 0o600 });
-      this.validateDatabase(new Uint8Array(await fs.readFile(temporaryPath)));
+      const staged = await fs.readFile(temporaryPath);
+      if (!staged.equals(bytes)) throw new Error('The staged database differs from the verified snapshot.');
+      this.validateDatabase(staged);
       if (replace) await fs.rename(temporaryPath, resolvedTarget);
       else {
         // Publish without replacing any existing file. Removable volumes such as exFAT

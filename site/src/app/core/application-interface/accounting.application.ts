@@ -92,6 +92,10 @@ export interface DatabaseLocations {
   currentDatabasePath: string;
   recentDatabases?: { path: string; name: string }[];
   backupDirectory?: string;
+  latestVerifiedArchivePath?: string;
+  latestVerifiedArchiveAtUtc?: string;
+  archiveLinkedOnly?: number;
+  managedFiles?: number;
   latestVerifiedBackupPath?: string;
   latestVerifiedBackupAtUtc?: string;
   backupTimeZone?: string;
@@ -99,9 +103,10 @@ export interface DatabaseLocations {
 }
 
 export interface DatabaseFileOperationResult {
-  operation: 'SELECT' | 'BACKUP' | 'RELOCATE' | 'RESTORE';
+  operation: 'ARCHIVE' | 'SELECT' | 'BACKUP' | 'RELOCATE' | 'RESTORE';
   path: string;
   completedAtUtc: string;
+  linkedOnly?: number;
   safetyBackupPath?: string;
   restartRequired: boolean;
 }
@@ -199,6 +204,9 @@ export interface AccountingApplication {
   restoreBackupBundle(bundle: string): void;
   getDatabaseLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
+  createArchive(): Promise<DatabaseFileOperationResult | undefined>;
+  cancelArchive(): void;
+  onArchiveProgress(handler: (text: string) => void): () => void;
   backupDatabaseNow(): Promise<DatabaseFileOperationResult>;
   selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined>;
   relocateCurrentDatabase(): Promise<DatabaseFileOperationResult | undefined>;
