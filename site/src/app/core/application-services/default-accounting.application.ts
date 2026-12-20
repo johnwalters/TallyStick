@@ -1,3 +1,4 @@
+import { newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { Injectable, inject } from '@angular/core';
 import * as XLSX from 'xlsx';
 import {
@@ -1582,6 +1583,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
     const payload = {
       version: 1,
       schemaVersion: CURRENT_BACKUP_SCHEMA_VERSION,
+      attachments: this.repository.attachments,
       exportedAtUtc: nowUtc(),
       company: this.repository.company,
       companyProfile: this.repository.exportCompanyProfile(),
@@ -1602,12 +1604,16 @@ export class DefaultAccountingApplication implements AccountingApplication {
     let parsed: any;
     try { parsed = JSON.parse(payload); } catch { throw new AccountingError('BACKUP_INVALID_JSON', 'Backup is not valid JSON.'); }
     if (parsed?.version !== 1 || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) throw new AccountingError('BACKUP_INVALID_VERSION', 'Backup version or required records are unsupported.');
-    const schemaVersion = Number.isInteger(parsed.schemaVersion) ? Number(parsed.schemaVersion) : 0;
-    if (schemaVersion < 0 || schemaVersion > CURRENT_BACKUP_SCHEMA_VERSION) {
+    const schemaVersion = parsed.schemaVersion === undefined ? 0 : parsed.schemaVersion;
+    if (!Number.isInteger(schemaVersion) || schemaVersion < 0 || schemaVersion > CURRENT_BACKUP_SCHEMA_VERSION) {
       throw new AccountingError('BACKUP_INVALID_VERSION', `Unsupported portable schema version: ${schemaVersion}.`);
     }
     this.validatePortableClassifications(parsed, schemaVersion);
+    if (schemaVersion < 9 && parsed.attachments !== undefined) throw new Error('Unexpected legacy attachment metadata.');
+    const attachments = schemaVersion >= 9 ? parsed.attachments : newAttachmentGraph();
+    validateAttachments(attachments, new Set(parsed.transactions.map((row: Transaction) => row.id)));
     this.repository.transaction(() => {
+      this.repository.attachments = attachments;
       this.repository.company = this.hydrate(parsed.company);
       if (parsed.companyProfile) {
         const persisted = this.hydrate(parsed.companyProfile);
@@ -1639,7 +1645,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
       // Schema-6/older portable data has no authoritative classification
       // coverage. Preserve any valid imported rows and seed only the missing
       // rows from the imported account structure.
-      if (!Array.isArray(parsed.cashFlowClassifications) || schemaVersion < CURRENT_BACKUP_SCHEMA_VERSION) {
+      if (!Array.isArray(parsed.cashFlowClassifications) || schemaVersion < 7) {
         for (const account of this.repository.accounts.values()) {
           const key = `FINANCIAL_SOURCE:${account.id}`;
           if (this.repository.cashFlowClassifications.has(key)) continue;
@@ -1707,7 +1713,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
     chartAccounts?: readonly any[];
     cashFlowClassifications?: readonly any[];
   }, schemaVersion: number): void {
-    const currentSchema = schemaVersion >= CURRENT_BACKUP_SCHEMA_VERSION;
+    const currentSchema = schemaVersion >= 7;
     const hasClassifications = Array.isArray(payload.cashFlowClassifications);
     if (currentSchema && (!Array.isArray(payload.accounts) || !Array.isArray(payload.chartAccounts) || !hasClassifications)) {
       throw new Error('Current-schema backup must include complete Cash Flow classifications.');

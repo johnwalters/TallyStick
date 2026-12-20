@@ -1,3 +1,4 @@
+import { newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { Injectable } from '@angular/core';
 import { AuditEvent, FinancialAccount, newId, nowUtc } from '../domain-model/accounting.types';
 import { CompanyProfile, databaseRevision, DatabaseRevision } from '../domain-model/balance-sheet.types';
@@ -22,6 +23,7 @@ export class InMemoryAccountingRepository implements AccountingRepository {
     activeTaxYear: new Date().getFullYear(),
   };
   accounts = new Map();
+  attachments = newAttachmentGraph();
   chartAccounts = new Map();
   transactions = new Map();
   batches = new Map();
@@ -86,6 +88,7 @@ export class InMemoryAccountingRepository implements AccountingRepository {
 
   getDatabaseRevision(): DatabaseRevision {
     const payload = {
+      attachments: this.attachments,
       company: this.company,
       profile: this.profile,
       accounts: [...this.accounts.values()],
@@ -150,6 +153,7 @@ export class InMemoryAccountingRepository implements AccountingRepository {
       taxIdentifier: this.taxIdentifier,
       accounts: structuredClone(this.accounts),
       chartAccounts: structuredClone(this.chartAccounts),
+      attachments: structuredClone(this.attachments),
       transactions: structuredClone(this.transactions),
       batches: structuredClone(this.batches),
       rules: structuredClone(this.rules),
@@ -163,6 +167,7 @@ export class InMemoryAccountingRepository implements AccountingRepository {
     this.transactionDepth += 1;
     try {
       const result = work();
+      validateAttachments(this.attachments, new Set(this.transactions.keys()));
       this.prepareCashFlowClassifications();
       this.persistedFinancialAccountIds = new Set(this.accounts.keys());
       this.persistedChartAccountIds = new Set(this.chartAccounts.keys());
@@ -173,6 +178,7 @@ export class InMemoryAccountingRepository implements AccountingRepository {
       this.taxIdentifier = snapshot.taxIdentifier;
       this.accounts = snapshot.accounts;
       this.chartAccounts = snapshot.chartAccounts;
+      this.attachments = snapshot.attachments;
       this.transactions = snapshot.transactions;
       this.batches = snapshot.batches;
       this.rules = snapshot.rules;

@@ -1,3 +1,4 @@
+import { SCHEMA_9_VERSION, validateSchema9Database } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { Database, SqlJsStatic } from 'sql.js';
@@ -290,6 +291,7 @@ export class DatabaseLifecycleManager {
         validateSchema7Database(database);
       }
       if (schemaVersion === SCHEMA_8_VERSION) validateSchema8Database(database);
+      if (schemaVersion === SCHEMA_9_VERSION) validateSchema9Database(database);
     } catch (error) {
       if (error instanceof Error && /SQLite|schema|company/.test(error.message)) throw error;
       throw new Error(`Unable to validate the SQLite database: ${error instanceof Error ? error.message : 'unknown error'}`);

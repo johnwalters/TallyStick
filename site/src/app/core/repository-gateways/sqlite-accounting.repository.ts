@@ -1,3 +1,5 @@
+import { readAttachments, writeAttachments } from '../sqlite-gateway/schema-v9-migration';
+import { newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { Injectable } from '@angular/core';
 import { SqliteDatabaseGateway } from '../sqlite-gateway/sqlite-database.gateway';
 import {
@@ -39,6 +41,7 @@ interface RepositorySnapshot {
   taxIdentifier?: string;
   accounts: Map<string, FinancialAccount>;
   chartAccounts: Map<string, ChartAccount>;
+  attachments: AccountingRepository['attachments'];
   transactions: Map<string, Transaction>;
   batches: Map<string, ImportBatch>;
   rules: Map<string, TransactionRule>;
@@ -70,6 +73,7 @@ export class SqliteAccountingRepository implements AccountingRepository {
     activeTaxYear: new Date().getFullYear(),
   };
   accounts = new Map<string, FinancialAccount>();
+  attachments = newAttachmentGraph();
   chartAccounts = new Map<string, ChartAccount>();
   transactions = new Map<string, Transaction>();
   batches = new Map<string, ImportBatch>();
@@ -402,6 +406,7 @@ export class SqliteAccountingRepository implements AccountingRepository {
       transaction.splits.push(split);
     });
     this.transactions = transactions;
+    this.attachments = readAttachments(sql => this.database.execute(sql));
 
     this.transfers = new Map(this.database.execute('SELECT * FROM transfer_match ORDER BY confirmed_at_utc, id').map(row => {
       const item = row as SqlRow;
@@ -466,9 +471,13 @@ export class SqliteAccountingRepository implements AccountingRepository {
   }
 
   private writeState(): void {
+    validateAttachments(this.attachments, new Set(this.transactions.keys()));
     this.prepareCashFlowClassifications();
     this.database.execute('DELETE FROM financial_account_cash_flow_classification');
     this.database.execute('DELETE FROM chart_account_cash_flow_classification');
+    this.database.execute('DELETE FROM transaction_attachment');
+    this.database.execute('DELETE FROM attachment_document');
+    this.database.execute('DELETE FROM attachment_content');
     this.database.execute('DELETE FROM posting_split');
     this.database.execute('DELETE FROM transfer_match');
     this.database.execute('DELETE FROM transaction_record');
@@ -561,6 +570,7 @@ export class SqliteAccountingRepository implements AccountingRepository {
         settings.taxYear, this.json(settings.federalIncomeTaxAccountIds), this.json(settings.stateLocalIncomeTaxAccountIds), settings.includeFederalIncomeTax ? 1 : 0, settings.includeStateLocalIncomeTax ? 1 : 0, settings.confirmedAtUtc ?? null, settings.accountantNote ?? null,
       ]);
     }
+    writeAttachments(this.attachments, (sql, params) => this.database.execute(sql, params));
     for (const event of this.audit) {
       this.database.execute('INSERT INTO audit_event(id, timestamp_utc, operation, entity_type, entity_id, before_json, after_json, reason, correlation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
         event.id, event.timestampUtc, event.operation, event.entityType, event.entityId, this.json(event.before), this.json(event.after), event.reason ?? null, event.correlationId ?? null,
@@ -594,6 +604,7 @@ export class SqliteAccountingRepository implements AccountingRepository {
       taxIdentifier: this.taxIdentifier,
       accounts: this.accounts,
       chartAccounts: this.chartAccounts,
+      attachments: this.attachments,
       transactions: this.transactions,
       batches: this.batches,
       rules: this.rules,
@@ -612,6 +623,7 @@ export class SqliteAccountingRepository implements AccountingRepository {
     this.taxIdentifier = snapshot.taxIdentifier;
     this.accounts = snapshot.accounts;
     this.chartAccounts = snapshot.chartAccounts;
+    this.attachments = snapshot.attachments;
     this.transactions = snapshot.transactions;
     this.batches = snapshot.batches;
     this.rules = snapshot.rules;

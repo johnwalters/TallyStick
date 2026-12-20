@@ -1,3 +1,4 @@
+import { SCHEMA_9_VERSION, validateSchema9Database } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { Database, SqlJsStatic } from 'sql.js';
 import { CURRENT_SQLITE_SCHEMA_VERSION } from '../shared/schema-version';
 import { validateSchema7Database } from '../app/core/sqlite-gateway/schema-v7-migration';
@@ -79,6 +80,7 @@ export class SqliteHostStore {
       }
       if (version === 7) validateSchema7Database(database);
       if (version === SCHEMA_8_VERSION) validateSchema8Database(database);
+      if (version === SCHEMA_9_VERSION) validateSchema9Database(database);
     }
     return database;
   }

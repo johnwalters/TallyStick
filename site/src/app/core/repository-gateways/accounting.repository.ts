@@ -45,6 +45,7 @@ export interface BalanceSheetRepositorySnapshot {
 }
 
 export interface AccountingRepository {
+  attachments: import('../../../shared/attachments').AttachmentGraph;
   company: Company;
   accounts: Map<string, FinancialAccount>;
   chartAccounts: Map<string, ChartAccount>;

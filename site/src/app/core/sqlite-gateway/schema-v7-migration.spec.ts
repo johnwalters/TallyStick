@@ -1,3 +1,4 @@
+import { applySchema8Migration } from './schema-v8-migration';
 import initSqlJs, { Database } from 'sql.js';
 import { ACCOUNT_TYPE_CATALOG } from '../domain-model/account-taxonomy';
 import { getDefaultCashFlowClassification } from '../domain-model/cash-flow-classification';
@@ -301,6 +302,52 @@ describe('schema 7 Cash Flow migration', () => {
     expect(() => migrateSchema6DatabaseTo7(database)).toThrowError('Schema 7 migration requires schema 6, received schema 5.');
     expect(tableExists(database, 'financial_account_cash_flow_classification')).toBeFalse();
     database.close();
+  });
+});
+
+// Exercise the populated legacy ledger through the real schema 7 and 8 migrations.
+describe('schema 9 attachment migration', () => {
+  async function schema8() {
+    const db = await representativeSchema6Database();
+    migrateSchema6DatabaseTo7(db);
+    applySchema8Migration(db);
+    db.run('UPDATE schema_version SET version = 8');
+    return db;
+  }
+
+  it('preserves every legacy table, creates an empty graph and reopens with the same identity', async () => {
+    const db = await schema8();
+    const gateway = new SqliteDatabaseGateway();
+    await gateway.open(db.export());
+    expect(gateway.schemaVersion()).toBe(9);
+    for (const { name } of rows(db, "SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'")) {
+      const query = 'SELECT * FROM ' + name + ' ORDER BY rowid';
+      expect(gateway.execute(query)).withContext(String(name)).toEqual(rows(db, query));
+    }
+    for (const table of ['transaction_attachment', 'attachment_document', 'attachment_content']) {
+      expect(gateway.execute('SELECT * FROM ' + table)).toEqual([]);
+    }
+    const identity = gateway.execute('SELECT * FROM attachment_book');
+    expect(identity.length).toBe(1);
+    await gateway.open(gateway.exportBytes());
+    expect(gateway.execute('SELECT * FROM attachment_book')).toEqual(identity);
+    gateway.close();
+    db.close();
+  });
+
+  it('rolls back partial DDL and refuses future versions before reaching the host', async () => {
+    const db = await schema8();
+    db.run('CREATE TABLE attachment_document(id TEXT)');
+    const gateway = new SqliteDatabaseGateway();
+    const write = spyOn<any>(gateway, 'persistHostSync');
+    await expectAsync(gateway.open(db.export())).toBeRejectedWithError(/already exists/);
+    expect(gateway.schemaVersion()).toBe(8);
+    expect(gateway.execute("SELECT name FROM sqlite_master WHERE name='attachment_book'")).toEqual([]);
+    db.run('UPDATE schema_version SET version = 10');
+    await expectAsync(gateway.open(db.export())).toBeRejectedWithError(/Unsupported SQLite schema/);
+    expect(write).not.toHaveBeenCalled();
+    gateway.close();
+    db.close();
   });
 });
 

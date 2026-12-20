@@ -1,3 +1,4 @@
+import { AttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { Injectable } from '@angular/core';
 import { CURRENT_SQLITE_SCHEMA_VERSION } from '../../../shared/schema-version';
 
@@ -34,9 +35,16 @@ export class BackupBundleService {
     if (bundle.dataHash !== this.hash(bundle.data)) return { valid: false, reason: 'Backup data hash does not match.' };
     if (bundle.databaseBase64 && bundle.databaseHash !== this.hash(bundle.databaseBase64)) return { valid: false, reason: 'Backup database hash does not match.' };
     try {
-      const data = JSON.parse(bundle.data) as { version?: number; schemaVersion?: number; company?: { id?: string }; accounts?: unknown[]; transactions?: unknown[]; audit?: unknown[] };
+      const data = JSON.parse(bundle.data) as { version?: number; schemaVersion?: number; company?: { id?: string }; accounts?: unknown[]; attachments?: AttachmentGraph; transactions?: { id: string }[]; audit?: unknown[] };
       if (data.version !== 1 || !data.company?.id || !Array.isArray(data.accounts) || !Array.isArray(data.transactions) || !Array.isArray(data.audit)) return { valid: false, reason: 'Backup data is incomplete.' };
       if (!Number.isInteger(data.schemaVersion) || data.schemaVersion !== bundle.schemaVersion) return { valid: false, reason: 'Backup manifest and payload schema versions do not match.' };
+      if (bundle.schemaVersion >= 9) {
+        if (!data.attachments) return { valid: false, reason: 'Missing attachment metadata.' };
+        try { validateAttachments(data.attachments, new Set(data.transactions.map(row => row.id))); }
+        catch { return { valid: false, reason: 'Invalid attachment metadata.' }; }
+      } else if (data.attachments !== undefined) {
+        return { valid: false, reason: 'Unexpected legacy attachment metadata.' };
+      }
       if (bundle.companyId && bundle.companyId !== data.company.id) return { valid: false, reason: 'Backup company identity does not match its manifest.' };
     } catch { return { valid: false, reason: 'Backup data is not valid JSON.' }; }
     this.verifiedAtUtc = new Date().toISOString();

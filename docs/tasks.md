@@ -164,7 +164,7 @@ This is now a legacy implementation tracker. Unchecked items remain visible as d
 - [x] **P2-008** Add rules, condition/action representation, and priority constraints.
 - [x] **P2-009** Add tax-year report settings and tax-account group references.
 - [x] **P2-010** Add append-only audit events and operation-correlation identifiers.
-- [x] **P2-011** Add attachment metadata, hashes, and managed-file references.
+- [x] **P2-011** Add attachment metadata, hashes, and managed-file references. Schema 9 stores document metadata, managed content sizes and SHA-256 values, book-relative references and transaction links. See `attachments.spec.ts` for repository and portable round trips. ATT-02 will calculate hashes from files.
 - [x] **P2-012** Enable and verify foreign-key enforcement on every connection.
 - [x] **P2-013** Implement parameterized SQLite execution through the typed native bridge.
 - [x] **P2-013a** Keep Electron's host-owned in-memory SQLite image synchronized after every successful renderer database write so a renderer refresh/reload cannot restore and persist the launch-time snapshot. Evidence: `SqliteHostStore.persistAndReplace()` validates the incoming image, writes it, atomically swaps the host image, and retains the prior image on write failure.
@@ -501,14 +501,14 @@ This is now a legacy implementation tracker. Unchecked items remain visible as d
 - [ ] **P8-002** Include the SQLite database, managed attachments, mappings, metadata, and integrity manifest. SQLite bytes, normalized records/mappings/rules/tax/audit data, and hashes are implemented; attachment packaging remains the next unchecked backup task.
 - [x] **P8-003** Record schema version, application version, company identity, creation time, and hashes.
 - [x] **P8-004** Run SQLite integrity checks before marking a backup verified. Evidence: repository startup integrity checks precede backup operations.
-- [x] **P8-005** Verify required files, manifest entries, attachment hashes, and supported schema.
+- [ ] **P8-005** Verify required files, manifest entries, attachment hashes, and supported schema. ATT-01 validates schema and metadata. ATT-03 must verify archived file bytes against the manifest.
 - [x] **P8-006** Store attempted and verified backup timestamps separately. Evidence: `BackupBundleService.status()`.
 - [ ] **P8-007** Implement scheduled backup reminders and latest verified status.
 
 ### Restore and export
 
 - [x] **P8-008** Restore every backup into a separate validation location first. Evidence: raw SQLite restore opens the selected backup independently, writes a sibling temporary activation copy, revalidates it, and only then atomically replaces the configured live path.
-- [x] **P8-009** Compare company identity, schema, counts, totals, attachments, mappings, rules, and audit history. Evidence: manifest/data validation and round-trip data test; separate-location activation remains.
+- [ ] **P8-009** Compare company identity, schema, counts, totals, attachments, mappings, rules, and audit history. Metadata round trips pass. A full restore including document files remains open under ATT-03.
 - [x] **P8-010** Return a typed validation report without changing active data.
 - [x] **P8-011** Require successful validation and explicit confirmation before activation. Evidence: Data & Backups requires user confirmation before opening the restore picker; the host refuses activation until source and temporary-copy verification pass.
 - [x] **P8-012** Ensure activation failure preserves or recovers the prior active data. Evidence: repository transaction rollback and restore tests.
@@ -520,11 +520,11 @@ This is now a legacy implementation tracker. Unchecked items remain visible as d
 ### Verification
 
 - [ ] **P8-017** Restore a verified backup into a new location and compare schema, counts, totals, attachments, and audit history.
-- [x] **P8-018** Test corrupt, incomplete, wrong-version, missing-attachment, and hash-mismatch bundles. Evidence: backup validation tests.
+- [ ] **P8-018** Test corrupt, incomplete, wrong-version, missing-attachment, and hash-mismatch bundles. Tests reject broken document references and invalid digests. Missing files and changed payloads require ATT-03 archive tests.
 - [x] **P8-019** Prove every failed validation/restore leaves active books unchanged. Evidence: transactional import/restore behavior.
 - [ ] **P8-020** Test portable export schemas and reconcile exported totals to SQLite.
 - [x] **P8-021** Test reminder and latest-attempted/latest-verified status behavior. Evidence: backup service status DTO.
-- [ ] **P8-022** Test pre-migration backup uses the same verified safety guarantees.
+- [x] **P8-022** Test pre-migration backup uses the same verified safety guarantees. `database-lifecycle.node-test.ts` verifies byte-identical schema 8 safety copies and unchanged live schema 6 and 8 files after a backup failure.
 - [x] **P8-023** Define typed database-location, backup-result, relocation, and restore contracts on the stable Application Service Interface; keep filesystem and Electron types behind a gateway. Evidence: `DatabaseLocations`, `DatabaseFileOperationResult`, application methods, `DatabaseLifecycleGateway`, and boundary test.
 - [x] **P8-024** Persist the configured live SQLite path, backup folder, and latest verified backup metadata in a host-owned settings file; retain the Electron user-data database as the default. Evidence: atomic versioned `database-locations.json` writes and manager reopen/location tests.
 - [x] **P8-025** Create timestamped plain SQLite backups from the current host-owned database image while the app is open; verify source and copied-file integrity/foreign keys/schema before success and use temporary-file plus atomic rename activation. Evidence: host test creates a Pacific-local `tallystick-2026-08-11-100405.sqlite`, reopens it, and verifies company data; isolated Electron smoke creates a real backup.
@@ -534,7 +534,7 @@ This is now a legacy implementation tracker. Unchecked items remain visible as d
 - [x] **P8-029** Add a fourth `Data & Backups` workspace showing both configured paths and latest verified backup status, with Choose backup folder, Back Up Now, Move current database, and Restore from backup actions. Evidence: Angular UI regression and Electron smoke.
 - [x] **P8-030** Add host filesystem tests, Angular contract/facade/UI tests, and failure-injection coverage for settings, live backup, relocation, restore, and unchanged-active-data guarantees. Evidence: 5 Node host tests plus 89 ChromeHeadless tests pass.
 - [x] **P8-031** Extend the isolated Electron smoke to verify the Data & Backups workspace and create a real verified backup without touching the live profile. Evidence: `npm run desktop:smoke:launch` passed using an isolated temporary `userData` directory.
-- [x] **P8-032** Keep the Angular database migration, portable backup bundle, and Electron backup/restore validator on one shared current-schema constant; accept the current schema and reject unknown future schemas. Evidence: shared schema constant now resolves to schema 5, current/future-version host regression, `npm run test:desktop-host` passed 7/7, and `npm run test:ci` passed 103/103.
+- [x] **P8-032** Keep the Angular database migration, portable backup bundle, and Electron backup/restore validator on one shared current-schema constant; accept the current schema and reject unknown future schemas. Schema 9 is covered by gateway migration and desktop lifecycle tests.
 - [x] **P8-033** Generate backup filename timestamps in a configurable IANA timezone, defaulting to `UTC`, while retaining UTC verification timestamps. Evidence: persisted `backupTimeZone`, summer-PDT and winter-PST filename regressions, `npm run test:desktop-host` passed 7/7, and the live **Back Up Now** action created `tallystick-2026-08-11-231932.sqlite`, reconciled to schema 4 and Example Outfitters LLC.
 - [ ] **P8-GATE** Exit gate: a company backup restores and verifies with no financial/audit differences, and invalid restores cannot replace active data.
 

@@ -1,3 +1,4 @@
+import { applySchema9Migration } from '../app/core/sqlite-gateway/schema-v9-migration';
 import assert from 'node:assert/strict';
 import { chooseBook, recoverDatabase, BookDialogs } from './book-dialogs';
 import { symlink, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -104,6 +105,7 @@ async function databaseBytes(companyId: string, schemaVersion = CURRENT_SQLITE_S
       applySchema8Bootstrap(database);
       database.run('UPDATE schema_version SET version = ?', [8]);
     }
+    if (schemaVersion >= 9) applySchema9Migration(database);
     database.run(`INSERT INTO company(id, name, currency, fiscal_year_start_month, accounting_basis, active_tax_year)
       VALUES (?, ?, 'USD', 1, 'CASH', 2026)`, [companyId, `Company ${companyId}`]);
     database.run(`INSERT INTO company_profile(company_id, legal_name, display_name, created_at, modified_at)
@@ -175,7 +177,7 @@ test('creates a host-controlled pre-migration backup when no backup folder is co
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('does not allow a failed pre-migration backup to proceed with the live schema-6 bytes', async () => {
+test('does not allow a failed pre-migration backup to proceed with the live schema 6 or 8 bytes', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'accounting-failed-migration-backup-'));
   try {
     const settingsPath = path.join(root, 'profile', 'database-locations.json');
@@ -183,16 +185,19 @@ test('does not allow a failed pre-migration backup to proceed with the live sche
     const migrationBackupDirectory = path.join(root, 'profile', 'migration-backups');
     await mkdir(path.dirname(activePath), { recursive: true });
     await mkdir(path.dirname(migrationBackupDirectory), { recursive: true });
-    const source = await databaseBytes('schema-six-backup-failure', 6);
-    await writeFile(activePath, source);
     // A file at the host-controlled backup path makes mkdir fail before any
     // migration can be activated. This simulates an injected disk/path error.
     await writeFile(migrationBackupDirectory, 'not a directory');
     const manager = new DatabaseLifecycleManager(await sql(), settingsPath, activePath, () => new Date('2026-08-11T17:04:05.000Z'));
 
-    await assert.rejects(() => manager.backup(source, 'PRE_MIGRATION'), /EEXIST|ENOTDIR|not a directory/i);
-    assert.deepEqual([...await readFile(activePath)], [...source]);
-    assert.equal(await companyId(new Uint8Array(await readFile(activePath))), 'schema-six-backup-failure');
+    for (const version of [6, 8]) {
+      const id = 'backup-failure-' + version;
+      const source = await databaseBytes(id, version);
+      await writeFile(activePath, source);
+      await assert.rejects(() => manager.backup(source, 'PRE_MIGRATION'), /EEXIST|ENOTDIR|not a directory/i);
+      assert.deepEqual([...await readFile(activePath)], [...source]);
+      assert.equal(await companyId(new Uint8Array(await readFile(activePath))), id);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -536,3 +541,21 @@ for (const mode of ['original', 'backup']) {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 }
+
+test('preserves verified schema 8 bytes before migration and rejects broken schema 9 attachments', async () => {
+  const setup = await fixture();
+  try {
+    const original = await databaseBytes('legacy-eight', 8);
+    const backup = await setup.manager.backup(original, 'PRE_MIGRATION');
+    assert.deepEqual(new Uint8Array(await readFile(backup.path)), original);
+    const db = new (await sql()).Database(original);
+    applySchema9Migration(db);
+    setup.manager.validateDatabase(db.export());
+    db.run("UPDATE attachment_book SET storage_id='../outside'");
+    await assert.rejects(setup.manager.backup(db.export()), /attachment/);
+    db.run('DROP TABLE attachment_document');
+    assert.throws(() => setup.manager.validateDatabase(db.export()), /attachment_document/);
+    assert.deepEqual(new Uint8Array(await readFile(backup.path)), original);
+    db.close();
+  } finally { await rm(setup.root, { recursive: true, force: true }); }
+});

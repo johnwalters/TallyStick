@@ -1,3 +1,4 @@
+import { applySchema9Migration, SCHEMA_9_VERSION, validateSchema9Database } from './schema-v9-migration';
 import { Injectable } from '@angular/core';
 import initSqlJs, { Database, SqlJsStatic } from 'sql.js';
 import { CURRENT_SCHEMA_VERSION, SQLITE_MIGRATIONS, SQLITE_V3_MIGRATIONS, SQLITE_V4_MIGRATIONS, SQLITE_V5_MIGRATIONS } from './schema';
@@ -20,8 +21,9 @@ export class SqliteDatabaseGateway {
     this.migrate();
     if (this.schemaVersion() === SCHEMA_7_VERSION) validateSchema7Database(this.database);
     if (this.schemaVersion() === SCHEMA_8_VERSION) validateSchema8Database(this.database);
+    if (this.schemaVersion() === SCHEMA_9_VERSION) validateSchema9Database(this.database);
     // Do not replace the host-held/live file until migration and the complete
-    // schema-7 recovery validation have both succeeded.  The desktop host has
+    // schema recovery validation have both succeeded.  The desktop host has
     // already created the pre-migration safety backup before this path runs.
     this.persistHostSync();
   }
@@ -179,8 +181,12 @@ export class SqliteDatabaseGateway {
           } else {
             applySchema8Bootstrap(this.database);
           }
+          this.database.run('UPDATE schema_version SET version = ?', [SCHEMA_8_VERSION]);
         }
-        this.database.run('UPDATE schema_version SET version = ?', [CURRENT_SCHEMA_VERSION]);
+        if (version < SCHEMA_9_VERSION) {
+          applySchema9Migration(this.database);
+          validateSchema9Database(this.database);
+        }
         this.database.run('COMMIT');
       } catch (error) {
         this.database.run('ROLLBACK');

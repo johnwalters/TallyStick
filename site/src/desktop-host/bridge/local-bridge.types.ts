@@ -1,4 +1,5 @@
 export interface LocalAccountingBridge {
+  readonly attachments?: import('./attachment-bridge.types').AttachmentBridge;
   chooseAndReadFile(): Promise<{ fileName: string; content: Uint8Array } | undefined>;
   sqlite: {
     open(databasePath?: string): Promise<void>;

@@ -28,8 +28,8 @@ export function applySchema8Migration(database: Database): void {
 }
 
 /** Validates schema 8 without interpreting its retired compatibility fields. */
-export function validateSchema8Database(database: Database): void {
-  validateSchema7Database(database, SCHEMA_8_VERSION);
+export function validateSchema8Database(database: Database, expectedVersion = SCHEMA_8_VERSION): void {
+  validateSchema7Database(database, expectedVersion);
   const columns = new Set((database.exec('PRAGMA table_info(transfer_match)')[0]?.values ?? [])
     .map(row => String(row[1])));
   for (const column of [
