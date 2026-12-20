@@ -1,3 +1,4 @@
+import { DocumentPanel } from './features/attachments/document-panel';
 import { Component, ElementRef, Inject, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterOutlet } from '@angular/router';
@@ -130,7 +131,7 @@ const TRANSACTION_VIEW_STORAGE_KEY = 'accounting.transaction-view.v1';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
+  imports: [DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
 })
@@ -447,7 +448,48 @@ export class AppComponent {
     this.cashFlowDetailRow = undefined;
   }
 
+  get documents() { return this.accounting.attachments; }
+  documentRows: Transaction[] = [];
+  documentReport = false;
+  documentCounts = new Map<string, number>();
+  missingDocuments?: Set<string>;
+  checkingDocuments = false;
+
+  showDocuments(id?: string, report = false) {
+    this.documentReport = report;
+    this.documentRows = (id ? [id] : [...this.selectedTransactionIds]).map(key => this.accounting.getTransaction(key)).filter((t): t is Transaction => !!t);
+  }
+
+  editDocuments(row: Transaction) {
+    this.workspaceView = 'TRANSACTIONS';
+    this.selectedAccountId = row.accountId;
+    this.selectedTransactionState = row.state === 'MATCHED_TRANSFER' ? 'POSTED' : row.state;
+    this.startDate = this.endDate = row.postingDate;
+    this.transactionMonth = this.bulkCategoryId = this.search = '';
+    this.documentReport = false;
+    this.refresh();
+  }
+
+  async checkDocuments() {
+    if (!this.documents || this.checkingDocuments) return;
+    if (this.missingDocuments) { this.missingDocuments = undefined; this.refresh(); return; }
+    this.checkingDocuments = true;
+    try {
+      const issues = new Set<string>();
+      const entries = await this.documents.list(this.transactions.map(t => t.id));
+      const checks = new Map<string, string>();
+      for (const {document, link} of entries) {
+        if (document.provider === 'web') continue;
+        if (!checks.has(document.id)) checks.set(document.id, await this.documents.verify(document.id));
+        if (checks.get(document.id) !== 'verified') issues.add(link.transactionId);
+      }
+      this.missingDocuments = issues;
+      this.refresh();
+    } finally { this.checkingDocuments = false; }
+  }
+
   refresh(): void {
+    this.documentCounts = this.documents?.counts() ?? new Map();
     this.transactionMonth = this.transactionMonthForRange();
     this.accountFacade.load();
     this.accounts = this.accountFacade.accounts();
@@ -487,6 +529,7 @@ export class AppComponent {
     if (this.selectedTransactionState === 'PENDING' && this.bulkCategoryId) {
       this.transactions = this.transactions.filter(transaction => this.selectedCategoryIds[transaction.id] === this.bulkCategoryId);
     }
+    if (this.missingDocuments) this.transactions = this.transactions.filter(row => this.missingDocuments!.has(row.id));
     this.applyTransactionSort();
     const visibleTransactionIds = new Set(this.transactions.map(transaction => transaction.id));
     this.selectedTransactionIds = new Set([...this.selectedTransactionIds].filter(id => visibleTransactionIds.has(id)));
@@ -2039,6 +2082,7 @@ export class AppComponent {
   clearSelection(): void { this.selectedTransactionIds.clear(); }
 
   clearTransactionFilters(): void {
+    this.missingDocuments = undefined;
     this.startDate = '';
     this.endDate = '';
     this.transactionMonth = '';

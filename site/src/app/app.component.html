@@ -138,6 +138,10 @@
   <section class="selection-toolbar">
     <div class="selection-actions">
       <span>{{ selectedTransactionIds.size }} selected</span>
+      @if (documents) {
+        @if (selectedTransactionIds.size > 1) { <button class="quiet-button" (click)="showDocuments()">Attach to selected</button> }
+        <button class="quiet-button" [disabled]="checkingDocuments" (click)="checkDocuments()">{{ checkingDocuments ? 'Checking…' : missingDocuments ? 'Clear file filter' : 'Show missing or changed files' }}</button>
+      }
       @if (selectedTransactionState === 'PENDING') {
         <div class="category-picker bulk-category-picker">
           <span class="category-filter-label">Category filter</span>
@@ -200,7 +204,8 @@
               <tr [class.unresolved-row]="transaction.state === 'PENDING' && !selectedCategoryIds[transaction.id] && !hasExclusionSuggestion(transaction)" [class.exclusion-suggested-row]="transaction.state === 'PENDING' && hasExclusionSuggestion(transaction)">
                 <td><input type="checkbox" [checked]="selectedTransactionIds.has(transaction.id)" [disabled]="!hasSelectedAccount" (change)="toggleTransaction(transaction.id)" /></td>
                 <td class="date-account-cell"><strong>{{ transaction.postingDate }}</strong><small>{{ accountName(transaction.accountId) }}</small></td>
-                <td class="source-cell"><strong>{{ transaction.description }}</strong><small>{{ transaction.payee || 'Unresolved payee' }}</small></td>
+                <td class="source-cell"><strong>{{ transaction.description }}</strong><small>{{ transaction.payee || 'Unresolved payee' }}</small>
+                  @if (documents) { <button class="quiet-button" (click)="showDocuments(transaction.id)" [attr.aria-label]="'Attachments for ' + transaction.description"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg> {{ documentCounts.get(transaction.id) || 'Add attachment' }}</button> }</td>
                 <td class="category-cell">
                   @if (transaction.state === 'PENDING') {
                     <div class="category-summary">
@@ -452,7 +457,7 @@
           <thead><tr><th class="sortable-header" [attr.aria-sort]="reportDetailSortAria('DATE')"><button type="button" class="sort-header" (click)="sortReportDetail('DATE')" [attr.aria-label]="reportDetailSortAction('DATE', 'date')">Date</button></th><th class="sortable-header" [attr.aria-sort]="reportDetailSortAria('ACCOUNT')"><button type="button" class="sort-header" (click)="sortReportDetail('ACCOUNT')" [attr.aria-label]="reportDetailSortAction('ACCOUNT', 'account')">Account</button></th><th class="sortable-header" [attr.aria-sort]="reportDetailSortAria('DESCRIPTION')"><button type="button" class="sort-header" (click)="sortReportDetail('DESCRIPTION')" [attr.aria-label]="reportDetailSortAction('DESCRIPTION', 'description')">Description</button></th><th>Payee / memo</th><th class="sortable-header" [attr.aria-sort]="reportDetailSortAria('CATEGORY')"><button type="button" class="sort-header" (click)="sortReportDetail('CATEGORY')" [attr.aria-label]="reportDetailSortAction('CATEGORY', 'category')">GL category</button></th><th class="sortable-header amount" [attr.aria-sort]="reportDetailSortAria('AMOUNT')"><button type="button" class="sort-header" (click)="sortReportDetail('AMOUNT')" [attr.aria-label]="reportDetailSortAction('AMOUNT', 'P/L contribution')">P/L contribution</button></th><th>Source batch</th></tr></thead>
           <tbody>
             @for (row of filteredReportDetailRows; track row.transactionId + ':' + row.chartAccountId) {
-              <tr><td>{{ row.postingDate }}</td><td>{{ accountName(row.accountId) }}</td><td [title]="row.description || ''">{{ row.description || '—' }}</td><td>{{ row.payee || '—' }}@if (row.memo) { <small>{{ row.memo }}</small> }</td><td [title]="categoryPath(row.chartAccountId)">{{ categoryPath(row.chartAccountId) }}</td><td class="amount">{{ detailAmountMoney(row) }}</td><td>{{ row.sourceBatchId || '—' }}</td></tr>
+              <tr><td>{{ row.postingDate }}</td><td>{{ accountName(row.accountId) }}</td><td [title]="row.description || ''">{{ row.description || '—' }} @if (documents) { <button class="quiet-button" (click)="showDocuments(row.transactionId,true)">Attachments</button> }</td><td>{{ row.payee || '—' }}@if (row.memo) { <small>{{ row.memo }}</small> }</td><td [title]="categoryPath(row.chartAccountId)">{{ categoryPath(row.chartAccountId) }}</td><td class="amount">{{ detailAmountMoney(row) }}</td><td>{{ row.sourceBatchId || '—' }}</td></tr>
             } @empty { <tr><td colspan="7" class="report-empty">No posted detail matches this report selection.</td></tr> }
           </tbody>
         </table>
@@ -464,7 +469,7 @@
 
   @if (workspaceView === 'CASH_FLOW') {
     @defer (on immediate) {
-    <app-cash-flow-workspace-host
+    <app-cash-flow-workspace-host [documents]="!!documents" (receipt)="showDocuments($event,true)"
       [state]="cashFlowWorkspaceState"
       (periodRangeChange)="cashFlowPeriod = $event.preset; cashFlowStartDate = $event.startDate; cashFlowEndDate = $event.endDate; loadCashFlowReport()"
       (startDateChange)="cashFlowStartDate = $event"
@@ -496,7 +501,7 @@
       @if (balanceSheet.warnings.length) { <section class="balance-sheet-warnings" aria-label="Balance Sheet warnings"><h3>Review required</h3>@for (warning of balanceSheet.warnings; track warning.warningId) { <p>{{ warning.message }}</p> }</section> }
       <table class="balance-sheet-table"><thead><tr><th>Account</th><th>Amount</th></tr></thead><tbody>@for (row of balanceSheet.rows; track row.rowId) { <tr [class.bold]="row.bold" [class.group]="row.rowType === 'GROUP_HEADER'" [class.unclassified]="row.unclassified"><td [style.padding-left.px]="14 + row.depth * 18">{{ row.label }} @if (row.archived) { <small>Archived</small> } @if (row.unclassified) { <small>Unclassified</small> }</td><td>@if (row.amountMinor !== undefined && row.detailKey) { <button class="balance-sheet-amount" [attr.aria-label]="'Open detail for ' + row.label + ', ' + balanceSheetMoney(row.amountMinor)" (click)="openBalanceSheetDetail(row, $event)">{{ balanceSheetMoney(row.amountMinor) }}</button> }</td></tr> }</tbody></table>
     }
-    @if (balanceSheetDetail) { <aside class="balance-sheet-detail" aria-label="Balance Sheet detail"><header><div><p class="eyebrow">DETAIL</p><h3>{{ balanceSheetMoney(balanceSheetDetail.amountMinor) }}</h3></div><button (click)="closeBalanceSheetDetail()" aria-label="Close Balance Sheet detail">Close</button></header>@for (item of balanceSheetDetail.contributions; track item.contributionId) { <div class="detail-line"><span>{{ item.businessDate }} · {{ item.description }}</span><strong>{{ balanceSheetMoney(item.contributionMinor) }}</strong></div> } @if (!balanceSheetDetail.contributions.length) { <p>No contributing activity.</p> }</aside> }
+    @if (balanceSheetDetail) { <aside class="balance-sheet-detail" aria-label="Balance Sheet detail"><header><div><p class="eyebrow">DETAIL</p><h3>{{ balanceSheetMoney(balanceSheetDetail.amountMinor) }}</h3></div><button (click)="closeBalanceSheetDetail()" aria-label="Close Balance Sheet detail">Close</button></header>@for (item of balanceSheetDetail.contributions; track item.contributionId) { <div class="detail-line"><span>{{ item.businessDate }} · {{ item.description }} @if (documents && item.transactionId) { <button (click)="showDocuments(item.transactionId,true)">Attachments</button> }</span><strong>{{ balanceSheetMoney(item.contributionMinor) }}</strong></div> } @if (!balanceSheetDetail.contributions.length) { <p>No contributing activity.</p> }</aside> }
   </section>
   }
 
@@ -868,3 +873,7 @@
 </main>
 </div>
 <router-outlet />
+
+@if (documents && documentRows.length) {
+  <app-document-panel [service]="documents" [rows]="documentRows" [readOnly]="documentReport" (closed)="documentRows = []" (changed)="missingDocuments = undefined; refresh()" (edit)="editDocuments($event)" />
+}

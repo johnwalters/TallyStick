@@ -1,3 +1,6 @@
+import { ATTACHMENTS_ENABLED } from '../shared/attachment-release';
+import { inspectFile } from './attachment-files';
+import { viewReceipt, closeReceipt, display } from './receipt-viewer';
 import { backupFilters, createWithApproval, restoreWithApproval } from './archive-dialogs';
 import type { Progress } from './archive-zip';
 import { AttachmentStore } from './attachment-store';
@@ -115,6 +118,7 @@ function requireDatabaseBytes(): Uint8Array {
 }
 
 function scheduleRestart(): void {
+  closeReceipt();
   restarting = true;
   setTimeout(() => {
     app.relaunch();
@@ -143,6 +147,11 @@ async function createWindow(): Promise<void> {
     },
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+  mainWindow.webContents.on('did-start-navigation', (_, url, inPlace) => {
+    if (!inPlace) closeReceipt();
+  });
   mainWindow.once('ready-to-show', () => {
     mainWindow?.maximize();
     mainWindow?.show();
@@ -366,8 +375,45 @@ ipcMain.handle('database-lifecycle:get-locations', async () => {
   return { ...locations, managedFiles: bytes?.length ? manager.coverage(bytes).managedFiles : 0 };
 });
 let changingBooks = false;
+let documentBusy = false;
+let pendingStore: AttachmentStore | undefined;
+
+ipcMain.handle('documents', async (event, action: string, ...args: string[]) => {
+  if ((!ATTACHMENTS_ENABLED && !desktopSmokeMode) || !databaseStore || !mainWindow ||
+      event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
+      changingBooks || restarting || documentBusy) throw new Error('Document service unavailable. Try again.');
+  documentBusy = true;
+  try {
+    const host = await databaseStore.attachments(AttachmentStore);
+    const { session } = host;
+    if (action === 'finish' && pendingStore === host) {
+      try { return await host.finish(args[0], args[1]); }
+      finally { if (!host.busy) pendingStore = undefined; }
+    }
+    if (pendingStore) throw new Error('Wait for the document to finish saving.');
+    if (action === 'choose') return await host.chooseFiles(session, async () => (await dialog.showOpenDialog({
+      properties: ['openFile', 'multiSelections'], filters: [{ name: 'Documents', extensions: ['jpg','jpeg','png','pdf','xlsx'] }],
+    })).filePaths);
+    if (action === 'web') return host.selectWeb(session, args[0]);
+    if (action === 'view') return await viewReceipt(host, args[0], args[1], mainWindow);
+    if (action === 'copy') {
+      const { file } = await host.resolve(session, args[0]);
+      if (!file) throw new Error('Select a local file.');
+      return (await host.chooseFiles(session, async () => [file]))[0].selectionToken;
+    }
+    if (action === 'verify') return await host.verify(args[0], args[1]);
+    if (action === 'session') return session;
+    if (action === 'prepare') {
+      const result = await host.prepare(args[0], args[1], args[2] as 'managed' | 'linked');
+      pendingStore = host;
+      return result;
+    }
+    throw new Error('Unknown document request.');
+  } finally { documentBusy = false; }
+});
+
 async function exclusive<T>(work: () => Promise<T>): Promise<T> {
-  if (changingBooks || restarting) throw new Error('A database operation is already in progress.');
+  if (changingBooks || restarting || documentBusy || pendingStore) throw new Error('A database operation is already in progress.');
   changingBooks = true;
   try { return await work(); } finally { changingBooks = false; }
 }
@@ -465,6 +511,16 @@ void app.whenReady().then(async () => {
       if (remains || !(await fs.stat(file)).isFile()) throw new Error('Attachment cleanup failed.');
       console.log('Desktop managed copy and abandoned save cleanup passed.');
       const manager = requireDatabaseLifecycle();
+      const sample = await fs.realpath(path.join(tmpdir(), 'tallystick-cash-flow-preview-smoke.pdf'));
+      const viewer = await display(sample, await inspectFile(sample), mainWindow!);
+      for (let i = 0; i < 80; i++) {
+        const status = await viewer.webContents.executeJavaScript("document.getElementById('status').textContent");
+        if (status.startsWith('1 /')) break;
+        if (i === 79) throw new Error('Preview failed: ' + status);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      closeReceipt();
+      console.log('Isolated PDF viewer passed.');
       const archive = await manager.createArchive(requireDatabaseBytes());
       const preview = await manager.inspectArchive(archive.path);
       const restored = await manager.restoreArchive(archive.path, preview.manifest, path.join(desktopSmokeUserData, 'Books', 'Smoke.sqlite'));

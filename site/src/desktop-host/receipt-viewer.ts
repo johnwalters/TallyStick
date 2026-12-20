@@ -1,0 +1,69 @@
+import { BrowserWindow, dialog, shell } from 'electron';
+import { promises as fs } from 'node:fs';
+import { join } from 'node:path';
+import { digest } from './archive-zip';
+import { temporary } from './book-archive';
+import { download } from './archive-collection';
+import { inspectFile } from './attachment-files';
+import { AttachmentStore } from './attachment-store';
+
+let viewer: BrowserWindow | undefined;
+export function closeReceipt() { viewer?.destroy(); viewer = undefined; }
+
+export function checkDimensions(data: Buffer, type: string) {
+  if (type === 'application/pdf') return;
+  let width = 0, height = 0;
+  if (type === 'image/png' && data.length >= 24) {
+    width = data.readUInt32BE(16);
+    height = data.readUInt32BE(20);
+  }
+  if (type === 'image/jpeg') {
+    for (let i = 2; i + 9 < data.length && data[i] === 255;) {
+      const marker = data[i+1];
+      if ([192,193,194].includes(marker)) {
+        height = data.readUInt16BE(i+5);
+        width = data.readUInt16BE(i+7);
+        break;
+      }
+      i += 2 + data.readUInt16BE(i+2);
+    }
+  }
+  if (!width || !height || width * height > 16000000 || Math.max(width,height) > 16384) throw new Error('Choose a valid JPEG or PNG up to 16 megapixels.');
+}
+
+export async function display(file: string, info: Awaited<ReturnType<typeof inspectFile>>, parent: BrowserWindow) {
+  if (info.extension === 'xlsx') throw new Error('Choose Open externally for spreadsheets.');
+  const bytes = await fs.readFile(file);
+  if (digest(bytes) !== info.sha256) throw new Error('The document changed. Select it again.');
+  checkDimensions(bytes, info.mediaType);
+  closeReceipt();
+  const win = viewer = new BrowserWindow({ parent, width: 940, height: 850, webPreferences: {
+    sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'receipt-preload.js'),
+  } });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.ipc.once('receipt:ready', event => event.sender.send('receipt', { bytes, mediaType: info.mediaType }));
+  win.once('closed', () => { if (viewer === win) viewer = undefined; });
+  await win.loadFile(join(__dirname, '..', 'tallystick', 'browser', 'viewer', 'index.html'));
+  return win;
+}
+
+export async function viewReceipt(store: AttachmentStore, id: string, action: string, parent: BrowserWindow) {
+  const { file, document, info } = await store.resolve(store.session, id);
+  if (document.provider === 'web') {
+    if (action === 'open') return shell.openExternal(document.url);
+    if (action !== 'preview') throw new Error('Web links have no local file.');
+    return temporary(async folder => {
+      try {
+        const local = await download(document.url, folder);
+        await display(local, await inspectFile(local), parent);
+      } catch { throw new Error('Preview unavailable. Check your connection or open the link in your browser to sign in.'); }
+    });
+  }
+  if (!file || !info) throw new Error('File not available.');
+  if (action === 'reveal') return shell.showItemInFolder(file);
+  if (action === 'preview') { await display(file, info, parent); return; }
+  if (action !== 'open') throw new Error('Unsupported action.');
+  const answer = await dialog.showMessageBox(parent, { message: 'Open “' + document.originalName + '” in another app?', detail: 'Only open documents from a trusted source.', buttons: ['Open', 'Cancel'], defaultId: 1, cancelId: 1 });
+  if (!answer.response && await shell.openPath(file)) throw new Error('No application could open this file.');
+}

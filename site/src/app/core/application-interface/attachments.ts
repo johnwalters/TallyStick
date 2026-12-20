@@ -26,7 +26,12 @@ export type AttachmentChange =
 // Optional capability until storage, recovery and host authorization ship.
 export interface AttachmentCommands {
   context(): AttachmentContext;
-  list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument }[]>;
+  counts(): Map<string, number>;
+  chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
+  web(url: string): Promise<string>;
+  copy(documentId: string): Promise<string>;
+  view(documentId: string, action: 'preview' | 'open' | 'reveal'): Promise<void>;
+  list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument; shared: number; size?: number }[]>;
   change(context: AttachmentContext, change: AttachmentChange): Promise<DatabaseRevision>;
   verify(documentId: string): Promise<'verified' | 'changed' | 'missing' | 'unavailable'>;
 }

@@ -194,6 +194,23 @@ export class AttachmentStore implements AttachmentStorage {
     await syncDirectory(staging);
   }
 
+  get busy() { return !!this.active; }
+
+  async resolve(session: string, documentId: string) {
+    const graph = this.book(session);
+    const document = graph.documents.find(d => d.id === documentId);
+    if (!document || !graph.links.some(l => l.documentId === documentId)) throw new Error('Document no longer attached.');
+    if (document.provider === 'web') return { document };
+    const state = await this.verify(session, documentId);
+    if (state !== 'verified') throw new Error(state === 'changed' ? 'The document changed. Check it and choose Replace.' :
+      'The file is unavailable. Reconnect the drive, choose Relink or recover the original from an archive.');
+    const content = document.provider === 'managed' ? graph.contents.find(c => c.id === document.contentId) : undefined;
+    const file = document.provider === 'file' ? document.filePath : await this.location(content!);
+    const info = await inspectFile(file);
+    if (info.mediaType !== document.mediaType || info.sha256 !== (content ?? document).sha256) throw new Error('The document changed. Choose Replace.');
+    return { document, file, info };
+  }
+
   async verify(session: string, documentId: string): Promise<AttachmentCheck> {
     const graph = this.book(session);
     const doc = graph.documents.find(item => item.id === documentId);

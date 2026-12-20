@@ -3,7 +3,19 @@ import { LocalAccountingBridge } from './bridge/local-bridge.types';
 
 type SyncWriteResult = { ok: true } | { ok: false; error: string };
 
+const documents = (action: string, ...args: string[]) => ipcRenderer.invoke('documents', action, ...args);
 const bridge: LocalAccountingBridge = {
+  attachments: {
+    session: '',
+    chooseFiles: () => documents('choose'),
+    web: url => documents('web', url),
+    copy: id => documents('copy', id),
+    view: (id, action) => documents('view', id, action),
+    verify: (session, id) => documents('verify', session, id),
+    prepare: (session, token, mode) => documents('prepare', session, token, mode),
+    finish: (session, op) => documents('finish', session, op),
+    start: () => documents('session'),
+  },
   chooseAndReadFile: () => ipcRenderer.invoke('file:choose-and-read'),
   sqlite: {
     open: (databasePath?: string) => ipcRenderer.invoke('sqlite:open', databasePath),

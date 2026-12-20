@@ -1,6 +1,6 @@
 import type { AttachmentCommands, AttachmentChange, AttachmentContext } from '../application-interface/attachments';
 import type { AccountingRepository } from '../repository-gateways/accounting.repository';
-import type { AttachmentStorage, PreparedAttachment } from '../../../shared/attachments';
+import type { AttachmentStorage, DocumentTools, PreparedAttachment } from '../../../shared/attachments';
 
 // Construct once per open book. Only this service writes links and audit events.
 export class TransactionAttachments implements AttachmentCommands {
@@ -10,13 +10,31 @@ export class TransactionAttachments implements AttachmentCommands {
     return { bookSession: this.storage.session, expectedRevision: this.repo.getDatabaseRevision() };
   }
 
+  private tools() { return this.storage as DocumentTools; }
+  chooseFiles() { return this.tools().chooseFiles(); }
+  web(url: string) { return this.tools().web(url); }
+  copy(id: string) { return this.tools().copy(id); }
+  view(id: string, action: 'preview' | 'open' | 'reveal') { return this.tools().view(id, action); }
+
+  counts() {
+    const counts = new Map<string, number>();
+    for (const link of this.repo.attachments.links) counts.set(link.transactionId, (counts.get(link.transactionId) ?? 0) + 1);
+    return counts;
+  }
+
   async list(transactionIds: readonly string[]) {
     const wanted = new Set(transactionIds);
     const graph = this.repo.attachments;
+    const shared = new Map<string, number>();
+    for (const link of graph.links) shared.set(link.documentId, (shared.get(link.documentId) ?? 0) + 1);
+    const sizes = new Map(graph.contents.map(c => [c.id, c.byteCount]));
     const docs = new Map(graph.documents.map(doc => [doc.id, doc]));
     return structuredClone(graph.links.filter(link => wanted.has(link.transactionId))
       .sort((a, b) => a.transactionId.localeCompare(b.transactionId) || a.displayOrder - b.displayOrder)
-      .map(link => ({ link, document: docs.get(link.documentId)! })));
+      .map(link => {
+        const document = docs.get(link.documentId)!;
+        return { link, document, shared: shared.get(link.documentId)!, size: document.provider === 'managed' ? sizes.get(document.contentId) : document.byteCount };
+      }));
   }
 
   async verify(documentId: string) {

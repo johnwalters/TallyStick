@@ -39,6 +39,8 @@ export class CashFlowWorkspaceComponent implements OnChanges, AfterViewChecked {
   @Input() expandedRowIds: ReadonlySet<string> = new Set<string>();
   @Input() detailRationale = '';
 
+  @Input() documents = false;
+  @Output() readonly receipt = new EventEmitter<string>();
   @Output() readonly periodPresetChange = new EventEmitter<CashFlowPeriodPreset>();
   @Output() readonly startDateChange = new EventEmitter<string>();
   @Output() readonly endDateChange = new EventEmitter<string>();

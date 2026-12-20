@@ -17,6 +17,8 @@ export type CashFlowWorkspaceState = readonly [
 export class CashFlowWorkspaceHostComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() state: CashFlowWorkspaceState = [undefined, undefined, undefined, '', '', '', '', 'FISCAL_YEAR', false, false, false, '', '', undefined, undefined, new Set<string>(), '', undefined, 2026, 1];
 
+  @Input() documents = false;
+  @Output() readonly receipt = new EventEmitter<string>();
   @Output() readonly periodRangeChange = new EventEmitter<{ preset: CashFlowPeriodPreset; startDate: string; endDate: string }>();
   @Output() readonly startDateChange = new EventEmitter<string>();
   @Output() readonly endDateChange = new EventEmitter<string>();
@@ -47,6 +49,7 @@ export class CashFlowWorkspaceHostComponent implements AfterViewInit, OnChanges,
     if (this.destroyed || !this.workspaceHost) return;
     this.workspaceRef = this.workspaceHost.createComponent(CashFlowWorkspaceComponent);
     const instance = this.workspaceRef.instance;
+    instance.receipt.subscribe(id => this.receipt.emit(id));
     instance.periodPresetChange.subscribe(value => {
       const range = this.periodRange(value);
       if (range) this.periodRangeChange.emit({ preset: value, ...range });
@@ -71,6 +74,7 @@ export class CashFlowWorkspaceHostComponent implements AfterViewInit, OnChanges,
 
   private syncInputs(): void {
     if (!this.workspaceRef) return;
+    this.workspaceRef.setInput('documents', this.documents);
     const state = this.state;
     this.workspaceRef.setInput('report', state[0]);
     this.workspaceRef.setInput('detail', state[1]);

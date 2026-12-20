@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Document preview</title>
+<style>
+body{margin:0;background:#e8eee9;text-align:center;color:#173631;font:14px system-ui}header{position:sticky;top:0;display:flex;gap:12px;align-items:center;justify-content:center;padding:14px;background:white}button{background:#163630;color:white;border:0;border-radius:16px;padding:7px 16px}button:disabled{opacity:.45}canvas{margin:20px;box-shadow:0 3px 15px #1232}
+</style>
+<header><button id="prev">Previous</button><span id="status" role="status">Loading…</span><button id="next">Next</button><button id="smaller" aria-label="Zoom out">−</button><button id="fit">Fit width</button><button id="larger" aria-label="Zoom in">+</button><button id="close">Close</button></header>
+<canvas></canvas>
+<script type="module" src="preview.js"></script></html>

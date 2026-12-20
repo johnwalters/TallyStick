@@ -31,6 +31,7 @@
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": [
+              { "glob": "pdf{,.worker}.mjs", "input": "node_modules/pdfjs-dist/build", "output": "viewer" },
               {
                 "glob": "**/*",
                 "input": "public"
@@ -96,6 +97,7 @@
             "tsConfig": "tsconfig.spec.json",
             "inlineStyleLanguage": "scss",
             "assets": [
+              { "glob": "pdf{,.worker}.mjs", "input": "node_modules/pdfjs-dist/build", "output": "viewer" },
               {
                 "glob": "**/*",
                 "input": "public"
