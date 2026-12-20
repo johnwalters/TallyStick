@@ -7,6 +7,8 @@ const documents = (action: string, ...args: string[]) => ipcRenderer.invoke('doc
 const bridge: LocalAccountingBridge = {
   attachments: {
     session: '',
+    pickImportPath: folder => documents(folder ? 'folder' : 'file'),
+    prepareBatch: (session, entries) => documents('batch', session, JSON.stringify(entries)),
     chooseFiles: () => documents('choose'),
     web: url => documents('web', url),
     copy: id => documents('copy', id),

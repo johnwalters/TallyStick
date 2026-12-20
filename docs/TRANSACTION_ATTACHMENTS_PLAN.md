@@ -112,7 +112,7 @@ Each phase ends with tested behavior. Keep incomplete document features disabled
 - [x] **ATT-02 · Managed files and links.** Implement host services, audit and transaction associations. Test identical names, duplicate content, shared statements, failed saves, crash cleanup and a routine unrelated transaction save.
 - [x] **ATT-03 · Backup and lifecycle.** Build archive creation, optional collection, verification, restore, move and recovery. Test a restore onto a clean machine with original folders unavailable. Verify collected links work offline and unchanged live links still point to the originals.
 - [x] **ATT-04 · Transaction UI.** Add paperclips, editor, previews and relinking. Test new and posted rows, keyboard access, background drags, missing drives, unsupported formats, web failures and switching books while viewing.
-- [ ] **ATT-05 · Import.** Support optional CSV and Excel columns, approval and issue resolution. Test relative and absolute paths, commas, duplicate filenames, untrusted inputs, wrong destinations, Clear upload, retry and existing files without attachments.
+- [x] **ATT-05 · Import.** Support optional CSV and Excel columns, approval and issue resolution. Test relative and absolute paths, commas, duplicate filenames, untrusted inputs, wrong destinations, Clear upload, retry and existing files without attachments.
 - [ ] **ATT-06 · Release proof.** Exercise large archives, disk-full and interrupted operations, malformed archives, missing files and two books sharing a parent folder. Compare P&L, Balance Sheet and Cash Flow before and after attachment-only changes. Confirm one transaction can lose a link without affecting another.
 - [ ] **ATT-07 · Documentation and rollout.** Update product spec, architecture, backup decision record, README, rental CSV template and category guide. Explain provider choices, protection limits, backup size, recovery, privacy and manual extraction. Record exact build and test evidence before enabling.
 
@@ -155,3 +155,7 @@ Database now separates plain snapshots and verified ZIP archives. A synthetic re
 ## ATT-04 verification
 
 Added the transaction dialog, bulk association, explicit local availability check, report access and sandboxed viewer. The viewer renders bytes on canvas without document scripts or remote resources. The 360 browser tests include cancellation, background clicks, read-only detail and shared documents. Electron smoke rendered a PDF in the isolated viewer. The production switch stays off until ATT-07.
+
+## ATT-05 verification
+
+CSV and Excel support optional numbered columns, approval, folder selection, relink, retain and skip. The import tests exercise both repositories, failed preparation and retry, invalidated previews, Unicode filenames, account changes and native batch cleanup. Browser tests passed 362/362 plus the 77-test Cash Flow gate on rerun. Desktop tests passed 35/35.

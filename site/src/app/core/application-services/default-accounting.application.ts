@@ -1,4 +1,4 @@
-import { newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
+import { DocumentTools, ImportDocument, PreparedAttachment, newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { TransactionAttachments } from './transaction-attachments.service';
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import * as XLSX from 'xlsx';
@@ -215,7 +215,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
   private readonly cashFlowClassifications = inject(CashFlowClassificationService);
   private readonly balanceSheets = inject(BalanceSheetReportService);
   private readonly cashFlowReports = inject(CashFlowReportService);
-  private readonly previews = new Map<string, ImportPreview>();
+  private readonly previews = new Map<string, ImportPreview & { bookId: string }>();
   private readonly rulePreviews = new Map<string, RuleImportPreview>();
   private readonly chartAccountPreviews = new Map<string, PendingChartAccountImport>();
 
@@ -1538,7 +1538,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
         Object.assign(row, resolve(row.categoryName!));
       }
     }
-    this.previews.set(preview.previewToken, structuredClone(preview));
+    this.previews.set(preview.previewToken, { ...structuredClone(preview), bookId: this.repository.attachments.storageId });
     return structuredClone(preview);
   }
 
@@ -1546,10 +1546,50 @@ export class DefaultAccountingApplication implements AccountingApplication {
     this.previews.delete(previewToken);
   }
 
+  async commitDocumentImport(token: string, entries: ImportDocument[], destination: () => string) {
+    const preview = this.previews.get(token);
+    const expected = preview?.rows.flatMap(row => row.status === 'ACCEPTED' ? row.documents ?? [] : []);
+    const revision = this.repository.getDatabaseRevision();
+    const check = () => {
+      if (!preview || preview !== this.previews.get(token) || preview.batch.destinationAccountId !== destination() ||
+          this.repository.attachments.storageId !== preview.bookId || this.repository.getDatabaseRevision() !== revision) {
+        throw new Error('Book, account or upload changed. Select the original account and preview the file again.');
+      }
+    };
+    check();
+    if (!expected || expected.length !== entries.length || expected.some((e,i) => e.rowNumber !== entries[i].rowNumber)) {
+      throw new Error('Review each attachment before importing.');
+    }
+    const selected = structuredClone(entries.filter(e => e.mode !== 'skip'));
+    const rows = new Map<number, PreparedAttachment[]>();
+    if (!selected.length) return this.commitRows(token, rows);
+    const tools = this.attachmentStorage as DocumentTools;
+    if (!tools) throw new Error('Open the desktop app or skip the attachments.');
+    const batch = await tools.prepareBatch(tools.session, selected);
+    try {
+      check();
+      if (batch.items.length !== selected.length) throw new Error('Incomplete document batch.');
+      selected.forEach(({rowNumber}, i) => {
+        const items = rows.get(rowNumber) ?? [];
+        items.push(batch.items[i]);
+        rows.set(rowNumber, items);
+      });
+      return this.commitRows(token, rows);
+    } finally {
+      await tools.finish(tools.session, batch.operationId).catch(() => undefined);
+    }
+  }
+
   commitImport(previewToken: string): ImportPreview {
+    return this.commitRows(previewToken);
+  }
+
+  private commitRows(previewToken: string, documents?: Map<number, PreparedAttachment[]>): ImportPreview {
     const preview = this.previews.get(previewToken);
     if (!preview) throw new AccountingError('PREVIEW_NOT_FOUND', 'Import preview is missing or stale.');
-    return this.repository.transaction(() => {
+    if (preview.bookId !== this.repository.attachments.storageId) throw new Error('Preview the file in the current book.');
+    if (!documents && preview.rows.some(row => row.documents?.length)) throw new Error('Review each attachment before importing.');
+    const result = this.repository.transaction(() => {
       const destination = this.repository.accounts.get(preview.batch.destinationAccountId);
       if (!destination || destination.archived) throw new AccountingError('ACCOUNT_ARCHIVED', 'The import destination is no longer active. Regenerate the preview for an active account.');
       const supplied = preview.rows.filter(row => row.categoryName);
@@ -1579,13 +1619,24 @@ export class DefaultAccountingApplication implements AccountingApplication {
           modifiedAtUtc: nowUtc(),
         };
         this.repository.transactions.set(transaction.id, transaction);
+        const graph = this.repository.attachments;
+        const linked = new Set<string>();
+        for (const {content, document} of documents?.get(row.rowNumber) ?? []) {
+          if (linked.has(document.id)) continue;
+          if (content && !graph.contents.some(c => c.id === content.id)) graph.contents.push(content);
+          if (!graph.documents.some(d => d.id === document.id)) graph.documents.push(document);
+          graph.links.push({transactionId: transaction.id, documentId: document.id, displayOrder: linked.size});
+          linked.add(document.id);
+          this.record('ATTACHMENT_ATTACH', 'Transaction', transaction.id, undefined, {documentId: document.id}, undefined, batch.id);
+        }
         row.transaction = { ...source, sourceBatchId: batch.id };
         this.record('IMPORT_TRANSACTION', 'Transaction', transaction.id, undefined, transaction, undefined, batch.id);
       });
       this.record('COMMIT_IMPORT', 'ImportBatch', batch.id, undefined, batch);
-      this.previews.delete(previewToken);
-      return structuredClone({ ...preview, batch });
+      return structuredClone({ previewToken, rows: preview.rows, batch });
     });
+    this.previews.delete(previewToken);
+    return result;
   }
 
   exportAllData(): string {

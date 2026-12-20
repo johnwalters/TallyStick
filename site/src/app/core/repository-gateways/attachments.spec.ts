@@ -1,3 +1,5 @@
+import * as XLSX from 'xlsx';
+import { DocumentTools, importIssue } from '../../../shared/attachments';
 import { TestBed } from '@angular/core/testing';
 import { managedPath, newAttachmentGraph } from '../../../shared/attachments';
 import { ACCOUNTING_APPLICATION } from '../application-interface/accounting.application';
@@ -12,6 +14,42 @@ import { SqliteAccountingRepository } from './sqlite-accounting.repository';
 
 for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepository]) {
   describe(implementation.name + ' attachments', () => {
+    it('reviews CSV and Excel attachments independently of financial data and retries atomically', async () => {
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
+      const tools = TestBed.inject(ATTACHMENT_STORAGE) as DocumentTools;
+      const destinationAccountId = app.listAccounts()[0].id;
+      const source = {destinationAccountId, fileName: 'test.csv', kind: 'CSV' as const,
+        content: 'Date,Description,Amount,Attachment,Attachment 2,AttachmentMode,Memo,Reference\n2026-01-01,Bill,-1,"Résumé, 1.pdf",https://example.org,MANAGED,M,R\nbad,Bill,-1,/secret,,,,'};
+      const preview = app.previewImport(source);
+      expect(preview.rows[1].documents).toBeUndefined();
+      const entries = preview.rows[0].documents!;
+      expect(entries.map(item => item.mode)).toEqual(['managed','linked']);
+      expect(entries[0].location).toBe('Résumé, 1.pdf');
+      expect(importIssue(entries[0])).toContain('folder');
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Date','Description','Amount','Attachment'],['2026-01-01','Bill',-1,'/a b.pdf']]));
+      const excel = app.previewImport({...source, kind: 'EXCEL', content: XLSX.write(wb, {type:'array',bookType:'xlsx'})});
+      expect(excel.rows[0].documents).toEqual([{rowNumber:2,location:'/a b.pdf',mode:'linked'}]);
+      app.discardImportPreview(excel.previewToken);
+      await expectAsync(app.commitDocumentImport(excel.previewToken, [], () => destinationAccountId)).toBeRejected();
+      expect(() => app.commitImport(preview.previewToken)).toThrow();
+      const count = repo.transactions.size;
+      entries[0].mode = 'skip';
+      const commit = (dest = () => destinationAccountId) => app.commitDocumentImport(preview.previewToken, entries, dest);
+      tools.prepareBatch = async () => { throw new Error('failed copy'); };
+      await expectAsync(commit()).toBeRejectedWithError('failed copy');
+      tools.prepareBatch = async () => ({operationId:'one',items:[await tools.prepare(tools.session,'one','linked')]});
+      let first = true;
+      await expectAsync(commit(() => first ? (first = false, destinationAccountId) : 'other')).toBeRejected();
+      expect(repo.transactions.size).toBe(count);
+      const result = await commit();
+      const tx = [...repo.transactions.values()].find(t => t.sourceBatchId === result.batch.id)!;
+      expect([tx.memo, tx.reference, tx.state]).toEqual(['M','R','PENDING']);
+      expect(app.attachments!.counts().get(tx.id)).toBe(1);
+      expect(JSON.stringify(repo.audit, (_,v) => typeof v === 'bigint' ? String(v) : v)).not.toContain('Résumé');
+    });
+
     beforeEach(async () => {
       const storage: AttachmentStorage = {
         session: crypto.randomUUID(),

@@ -1,3 +1,4 @@
+import { ImportDocument, importIssue } from '../shared/attachments';
 import { DocumentPanel } from './features/attachments/document-panel';
 import { Component, ElementRef, Inject, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -172,6 +173,33 @@ export class AppComponent {
   statusTone: 'NEUTRAL' | 'SUCCESS' | 'ERROR' = 'SUCCESS';
   chartImportIssues: readonly ChartAccountImportIssue[] = [];
   importPreview?: ImportPreview;
+  importDocuments: ImportDocument[] = [];
+  importBusy = false;
+  importProblem = '';
+  readonly importIssue = importIssue;
+
+  setLocalDocumentMode(mode: 'linked' | 'managed') {
+    for (const item of this.importDocuments) {
+      if (!/^https:/i.test(item.location) && ['managed','linked'].includes(item.mode)) item.mode = mode;
+    }
+  }
+
+  async chooseImportPath(entry?: ImportDocument) {
+    const preview = this.importPreview;
+    try {
+      const path = await this.documents?.pickImportPath(!entry);
+      if (!path || this.importPreview !== preview) return;
+      if (entry) {
+        entry.location = path;
+        entry.mode = 'linked';
+      } else {
+        for (const item of this.importDocuments) {
+          if (!/^(?:\/|[a-z][\w+.-]*:)/i.test(item.location)) item.location = path.replace(/\/$/, '') + '/' + item.location;
+        }
+      }
+      this.importProblem = '';
+    } catch { this.importProblem = 'Cannot select that location. Try another file or folder.'; }
+  }
   selectedFileName = '';
   report!: ScheduleCReadyReport;
   profitLossReport!: ProfitLossReport;
@@ -1639,6 +1667,8 @@ export class AppComponent {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) return;
     (event.target as HTMLInputElement).value = '';
+    if (this.importBusy) return;
+    this.clearUpload();
     const destinationAccountId = this.selectedAccountId;
     const extension = file.name.toLowerCase().split('.').pop();
     const kind = file.name.toLowerCase().includes('amazon') ? 'AMAZON' : extension === 'csv' ? 'CSV' : extension === 'qbo' || extension === 'ofx' || extension === 'qfx' ? 'QBO_OFX' : 'EXCEL';
@@ -1646,6 +1676,7 @@ export class AppComponent {
     try {
       this.importPreview = this.importFacade.inspect({ fileName: file.name, content, kind, destinationAccountId });
       if (!this.importPreview) throw new Error(this.importFacade.error() ?? 'Unable to inspect file.');
+      this.importDocuments = this.importPreview.rows.flatMap(row => row.status === 'ACCEPTED' ? row.documents ?? [] : []);
       this.selectedFileName = file.name;
       this.statusMessage = `Preview ready: ${this.importPreview.batch.acceptedCount} accepted, ${this.importPreview.batch.rejectedCount} rejected, ${this.importPreview.batch.skippedCount} skipped.`;
     } catch (error) {
@@ -1659,6 +1690,8 @@ export class AppComponent {
   }
 
   clearUpload(): void {
+    this.importDocuments = [];
+    this.importProblem = '';
     this.importFacade.clear();
     this.importPreview = undefined;
     this.selectedFileName = '';
@@ -1666,19 +1699,28 @@ export class AppComponent {
     this.statusMessage = 'Upload cleared. No transactions were imported.';
   }
 
-  commitImport(): void {
-    if (!this.importPreview) return;
+  async commitImport(): Promise<void> {
+    if (!this.importPreview || this.importBusy) return;
     if (!this.requireSelectedAccount('committing an import')) return;
     try {
-      if (!this.importFacade.commit()) throw new Error(this.importFacade.error() ?? 'Unable to commit import.');
+      this.importBusy = true;
+      this.importProblem = '';
+      if (this.selectedAccountId !== this.importPreview.batch.destinationAccountId) throw new Error('Return to the account selected for this upload.');
+      if (this.importDocuments.length) {
+        await this.accounting.commitDocumentImport(this.importPreview.previewToken, this.importDocuments, () => this.selectedAccountId);
+        this.importFacade.clear();
+        this.importDocuments = [];
+      } else if (!this.importFacade.commit()) throw new Error(this.importFacade.error() ?? 'Unable to commit import.');
+      this.statusTone = 'SUCCESS';
       this.statusMessage = `Imported ${this.selectedFileName} into Pending.`;
       this.importPreview = undefined;
       this.selectedFileName = '';
       this.selectWorkspace('TRANSACTIONS');
       this.clearTransactionFilters();
     } catch (error) {
-      this.statusMessage = error instanceof Error ? error.message : 'Unable to commit import.';
-    }
+      this.statusTone = 'ERROR';
+      this.importProblem = this.statusMessage = error instanceof Error ? error.message : 'Unable to commit import.';
+    } finally { this.importBusy = false; }
   }
 
   async importChartFile(event: Event): Promise<void> {

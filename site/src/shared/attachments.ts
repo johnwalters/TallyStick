@@ -167,7 +167,30 @@ export interface AttachmentStorage {
   verify(session: string, documentId: string): Promise<AttachmentCheck>;
 }
 
+export interface ImportDocument {
+  rowNumber: number;
+  location: string;
+  mode: string;
+}
+
+export function importIssue({location, mode}: ImportDocument): string {
+  if (mode === 'skip') return '';
+  if (!location || /[\x00-\x1f\\\u202a-\u202e\u2066-\u2069]/.test(location)) return 'Select a valid location.';
+  if (/^https:\/\//i.test(location)) {
+    try {
+      const url = new URL(location);
+      if (url.username || url.password) return 'Remove credentials from the link.';
+    } catch { return 'Invalid web link.'; }
+    return mode === 'linked' ? '' : 'Use a web link.';
+  }
+  if (/^[a-z][\w+.-]*:|^\/\//i.test(location) || location.split('/').includes('..')) return 'Choose a local file or HTTPS link.';
+  if (!location.startsWith('/')) return 'Choose the statement folder to resolve this relative path.';
+  return ['managed','linked','retain'].includes(mode) ? '' : 'Select how to save this document.';
+}
+
 export interface DocumentTools extends AttachmentStorage {
+  pickImportPath(folder: boolean): Promise<string | undefined>;
+  prepareBatch(session: string, entries: ImportDocument[]): Promise<{operationId: string; items: PreparedAttachment[]}>;
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;
   copy(documentId: string): Promise<string>;

@@ -195,6 +195,7 @@ export interface AccountingApplication {
   saveTaxYearSettings(settings: TaxYearSettings): void;
   previewImport(source: ImportSourceInput): ImportPreview;
   discardImportPreview(previewToken: string): void;
+  commitDocumentImport(token: string, entries: import('../../../shared/attachments').ImportDocument[], destination: () => string): Promise<ImportPreview>;
   commitImport(previewToken: string): ImportPreview;
   exportAllData(): string;
   importAllData(payload: string): void;

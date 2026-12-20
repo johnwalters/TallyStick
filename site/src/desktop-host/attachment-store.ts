@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import {
-  AttachmentCheck, AttachmentDocument, AttachmentGraph, AttachmentStorage,
+  ImportDocument, importIssue, AttachmentCheck, AttachmentDocument, AttachmentGraph, AttachmentStorage,
   managedPath, ManagedContent, PreparedAttachment, validateAttachments,
 } from '../shared/attachments';
 import { AttachmentFileError, inspectFile } from './attachment-files';
@@ -31,7 +31,7 @@ async function directory(parent: string, name: string, create = false) {
 export class AttachmentStore implements AttachmentStorage {
   readonly session = randomUUID();
   private readonly selections = new Map<string, Selection>();
-  private active?: { id: string; stage?: string };
+  private active?: { id: string; stage?: string; batch?: string[] };
   private closed = false;
 
   private constructor(private readonly base: string, private readonly storageId: string,
@@ -150,9 +150,69 @@ export class AttachmentStore implements AttachmentStorage {
     }
   }
 
+  async prepareBatch(session: string, entries: ImportDocument[], approve: (paths: string[]) => Promise<boolean>) {
+    this.book(session);
+    if (this.active) throw new Error('Finish the current document first.');
+    for (const entry of entries) {
+      const issue = importIssue(entry);
+      if (issue || entry.mode === 'skip') throw new Error('Row ' + entry.rowNumber + ' — ' + (issue || 'Invalid selection.'));
+    }
+    const paths = entries.filter(e => e.mode !== 'retain' && isAbsolute(e.location)).map(e => e.location);
+    if (paths.length && !await approve([...new Set(paths)])) throw new Error('File access cancelled. Nothing was imported.');
+    this.book(session);
+    const operationId = randomUUID();
+    const batch: string[] = [];
+    const items: PreparedAttachment[] = [];
+    const shared = new Map<string, PreparedAttachment>();
+    const hashes = new Map<string, ManagedContent>();
+    for (const {rowNumber, location, mode} of entries) {
+      const key = mode + ':' + location;
+      try {
+        let item = shared.get(key);
+        if (!item) {
+          if (mode === 'retain') {
+            const now = new Date().toISOString();
+            const document: AttachmentDocument = { id: randomUUID(), provider: 'file', filePath: location,
+              originalName: basename(location), mediaType: 'application/octet-stream', createdAtUtc: now, modifiedAtUtc: now };
+            validateAttachments({storageId: this.storageId, documents: [document], contents: [], links: []}, new Set());
+            item = {operationId, document};
+          } else {
+            const token = isAbsolute(location)
+              ? (await this.chooseFiles(session, async () => [location]))[0].selectionToken
+              : this.selectWeb(session, location);
+            item = await this.prepare(session, token, mode === 'managed' ? 'managed' : 'linked');
+            const stage = this.takeStage();
+            if (stage) batch.push(stage);
+            if (item.content && item.document.provider === 'managed') {
+              item.content = hashes.get(item.content.sha256) ?? item.content;
+              hashes.set(item.content.sha256, item.content);
+              item.document.contentId = item.content.id;
+            }
+          }
+          shared.set(key, item);
+        }
+        items.push(item);
+      } catch {
+        this.active = { id: operationId, batch };
+        await this.finish(session, operationId).catch(() => undefined);
+        const name = isAbsolute(location) ? basename(location) : 'web link';
+        throw new Error('Row ' + rowNumber + ' · ' + name + ' could not be saved. Check access, file type, free space or link credentials. Relink or skip this attachment and retry.');
+      }
+    }
+    this.active = {id: operationId, batch};
+    return {operationId, items};
+  }
+
+  private takeStage() {
+    const stage = this.active!.stage;
+    this.active = undefined;
+    return stage;
+  }
+
   async finish(session: string, operationId: string) {
     if (session !== this.session || operationId !== this.active?.id) throw new Error('Unknown attachment operation.');
     try {
+      for (const stage of this.active.batch ?? []) await this.cleanup(basename(stage));
       if (this.active.stage) await this.cleanup(basename(this.active.stage));
     } finally { this.active = undefined; }
   }
@@ -218,6 +278,7 @@ export class AttachmentStore implements AttachmentStorage {
     if (doc.provider === 'web') return 'unavailable'; // Never fetch a URL in the background.
     const item = doc.provider === 'managed' ? graph.contents.find(c => c.id === doc.contentId) : doc;
     if (!item) return 'missing';
+    if (!item.sha256) return 'unavailable';
     try {
       const file = 'relativePath' in item ? await this.location(item) : item.filePath;
       const result = await inspectFile(file);

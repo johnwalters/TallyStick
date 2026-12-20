@@ -144,3 +144,23 @@ test('accepts workbook and image signatures and rejects a disguised ZIP', async 
   await writeFile(fake, Buffer.from('504b0304', 'hex'));
   await assert.rejects(prepare(fake), /workbook/);
 });
+
+test('import approval precedes access, rollback cleans all files and retry shares documents', async t => {
+  const {host, receipt, root, base} = await fixture(t);
+  const first = {rowNumber:2, location:receipt, mode:'managed'};
+  const second = {rowNumber:3, location:join(base,'missing.pdf'), mode:'linked'};
+  const approve = async () => true;
+  await assert.rejects(host.prepareBatch(host.session, [second], async () => false), /cancelled/);
+  for (const location of ['../file.pdf','/tmp/../file.pdf','file:///tmp/file.pdf','http://example.org']) {
+    await assert.rejects(host.prepareBatch(host.session, [{...first, location}], async () => assert.fail()), /Row 2/);
+  }
+  await assert.rejects(host.prepareBatch(host.session, [first,second], approve), /Row 3/);
+  assert.equal(host.busy, false);
+  assert.deepEqual(await readdir(join(root,'.staging')), []);
+  assert.deepEqual(await readdir(join(root,String(new Date().getUTCFullYear()))), []);
+  const batch = await host.prepareBatch(host.session, [first,{...first,rowNumber:4},{...second,mode:'retain'}],
+    async paths => {assert.deepEqual(paths,[receipt]); return true;});
+  assert.equal(batch.items[0].document.id,batch.items[1].document.id);
+  assert.equal(batch.items[2].document.provider,'file');
+  await host.finish(host.session,batch.operationId);
+});

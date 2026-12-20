@@ -11,6 +11,7 @@ export class TransactionAttachments implements AttachmentCommands {
   }
 
   private tools() { return this.storage as DocumentTools; }
+  pickImportPath(folder: boolean) { return this.tools().pickImportPath(folder); }
   chooseFiles() { return this.tools().chooseFiles(); }
   web(url: string) { return this.tools().web(url); }
   copy(id: string) { return this.tools().copy(id); }

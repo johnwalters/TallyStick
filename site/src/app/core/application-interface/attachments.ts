@@ -26,6 +26,7 @@ export type AttachmentChange =
 // Optional capability until storage, recovery and host authorization ship.
 export interface AttachmentCommands {
   context(): AttachmentContext;
+  pickImportPath(folder: boolean): Promise<string | undefined>;
   counts(): Map<string, number>;
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;

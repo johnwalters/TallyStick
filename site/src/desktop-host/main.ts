@@ -403,6 +403,24 @@ ipcMain.handle('documents', async (event, action: string, ...args: string[]) => 
     }
     if (action === 'verify') return await host.verify(args[0], args[1]);
     if (action === 'session') return session;
+    if (action === 'folder' || action === 'file') {
+      return (await dialog.showOpenDialog({properties: [action === 'folder' ? 'openDirectory' : 'openFile']})).filePaths[0];
+    }
+    if (action === 'batch') {
+      const result = await host.prepareBatch(args[0], JSON.parse(args[1]), async paths => {
+        for (let i = 0; i < paths.length; i += 10) {
+          const {response} = await dialog.showMessageBox(mainWindow!, {
+            message: 'Allow TallyStick to read these files for this import?',
+            detail: paths.slice(i, i + 10).join('\n\n'),
+            buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0,
+          });
+          if (response !== 1) return false;
+        }
+        return true;
+      });
+      pendingStore = host;
+      return result;
+    }
     if (action === 'prepare') {
       const result = await host.prepare(args[0], args[1], args[2] as 'managed' | 'linked');
       pendingStore = host;

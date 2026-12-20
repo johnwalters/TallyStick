@@ -88,9 +88,39 @@
         }
       </div>
       <div class="setup-actions">
-        <button type="button" class="quiet-button" (click)="clearUpload()">Clear upload</button>
-        <button type="button" class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount">Commit to Pending</button>
+        <button type="button" class="quiet-button" [disabled]="importBusy" (click)="clearUpload()">Clear upload</button>
+        <button type="button" class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount || importBusy">Commit to Pending</button>
       </div>
+      @if (importProblem) { <p role="alert" class="rejection-details">{{ importProblem }}</p> }
+      @if (importDocuments.length) {
+        <div class="rejection-details">
+          <strong>{{ importDocuments.length }} attachments · {{ importPreview.batch.destinationAccountId === selectedAccountId ? selectedAccount?.name : 'Return to the original account' }}</strong>
+          <p>Review locations before committing. Only managed copies are included in a complete backup by default. Web links stay online.</p>
+          @if (documents) {
+            <button class="quiet-button" [disabled]="importBusy" (click)="chooseImportPath()">Choose folder for relative paths</button>
+            <button class="quiet-button" [disabled]="importBusy" (click)="setLocalDocumentMode('managed')">Copy local files</button>
+            <button class="quiet-button" [disabled]="importBusy" (click)="setLocalDocumentMode('linked')">Link local files</button>
+          } @else { <p>Use the desktop app to attach documents, or skip each attachment.</p> }
+          @for (entry of importDocuments; track entry) {
+            <div style="padding-block: .4rem; overflow-wrap: anywhere">
+              Row {{entry.rowNumber}} · {{entry.location}}
+              <select [disabled]="importBusy" aria-label="Attachment action" [(ngModel)]="entry.mode">
+                @if (entry.mode === 'invalid') { <option value="invalid">Choose a mode</option> }
+                @if (entry.location.toLowerCase().startsWith('https://')) {
+                  <option value="linked">Web link</option>
+                } @else {
+                  <option value="linked">Linked file</option>
+                  <option value="managed">Managed copy</option>
+                  <option value="retain">Keep unverified link without reading</option>
+                }
+                <option value="skip">Skip attachment</option>
+              </select>
+              @if (documents) { <button class="quiet-button" [disabled]="importBusy" (click)="chooseImportPath(entry)">Relink</button> }
+              @if (importIssue(entry)) { <strong>{{importIssue(entry)}}</strong> }
+            </div>
+          }
+        </div>
+      }
       @if (categoryImportIssues.length) {
         <div class="rejection-details" role="alert">
           <strong>Category review needed</strong>

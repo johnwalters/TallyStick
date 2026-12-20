@@ -234,6 +234,7 @@ export interface TransferMatch {
 }
 
 export interface ImportRowDisposition {
+  documents?: import('../../../shared/attachments').ImportDocument[];
   categoryName?: string;
   categoryId?: Id;
   categoryIssue?: string;
