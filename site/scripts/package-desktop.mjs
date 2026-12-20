@@ -11,7 +11,10 @@ if (typeof releaseMetadata.releaseVersion !== 'string' || !/^\d+\.\d+\.\d+$/.tes
   || !Number.isSafeInteger(releaseMetadata.buildNumber) || releaseMetadata.buildNumber < 1) {
   throw new Error('Invalid release-metadata.json. Run the release metadata validation before packaging.');
 }
-const outputDirectory = path.join(siteDirectory, 'release');
+// Release checks must never overwrite the app linked from Applications.
+const outputDirectory = process.argv.includes('--smoke')
+  ? mkdtempSync(path.join(tmpdir(), 'tallystick-package-'))
+  : path.join(siteDirectory, 'release');
 const iconSource = path.join(siteDirectory, 'TallyStick1.png');
 const iconWorkDirectory = mkdtempSync(path.join(tmpdir(), 'tallystick-icon-'));
 const iconPath = path.join(iconWorkDirectory, 'TallyStick.icns');
@@ -93,3 +96,14 @@ for (const appDirectory of appPaths) {
 
 console.log(`Packaged TallyStick v${releaseMetadata.releaseVersion}.${String(releaseMetadata.buildNumber).padStart(4, '0')}: ${appPaths.join(', ')}`);
 rmSync(iconWorkDirectory, { recursive: true, force: true });
+
+if (process.argv.includes('--smoke')) {
+  try {
+    const executable = path.join(appPaths[0], 'TallyStick.app', 'Contents', 'MacOS', 'TallyStick');
+    const result = spawnSync(executable, [], { stdio: 'inherit', timeout: 90000,
+      env: { ...process.env, ACCOUNTING_DESKTOP_SMOKE: '1' } });
+    if (result.status !== 0) throw new Error('Packaged attachment smoke failed.');
+  } finally {
+    rmSync(outputDirectory, { recursive: true, force: true });
+  }
+}

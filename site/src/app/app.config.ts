@@ -16,8 +16,8 @@ let storage: DocumentTools | undefined;
 function initializeAccountingRepository(repository: SqliteAccountingRepository): () => Promise<void> {
   return async () => {
     await repository.initialize();
-    const bridge = (globalThis as {localAccounting?: {attachments?: DocumentTools & {start(): Promise<string>}}}).localAccounting?.attachments;
-    if (ATTACHMENTS_ENABLED && bridge) storage = { ...bridge, session: await bridge.start() };
+    const bridge = (globalThis as {localAccounting?: {attachments?: DocumentTools & {smoke?: boolean; start(): Promise<string>}}}).localAccounting?.attachments;
+    if (bridge && (ATTACHMENTS_ENABLED || bridge.smoke)) storage = { ...bridge, session: await bridge.start() };
   };
 }
 

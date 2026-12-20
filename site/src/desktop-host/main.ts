@@ -1,3 +1,4 @@
+import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { ATTACHMENTS_ENABLED } from '../shared/attachment-release';
 import { inspectFile } from './attachment-files';
 import { viewReceipt, closeReceipt, display } from './receipt-viewer';
@@ -408,6 +409,7 @@ ipcMain.handle('documents', async (event, action: string, ...args: string[]) => 
     }
     if (action === 'batch') {
       const result = await host.prepareBatch(args[0], JSON.parse(args[1]), async paths => {
+        if (desktopSmokeUserData) return paths.length === 1 && paths[0] === path.join(await fs.realpath(desktopSmokeUserData), 'synthetic.pdf');
         for (let i = 0; i < paths.length; i += 10) {
           const {response} = await dialog.showMessageBox(mainWindow!, {
             message: 'Allow TallyStick to read these files for this import?',
@@ -528,6 +530,36 @@ void app.whenReady().then(async () => {
       });
       if (remains || !(await fs.stat(file)).isFile()) throw new Error('Attachment cleanup failed.');
       console.log('Desktop managed copy and abandoned save cleanup passed.');
+      const imported = await mainWindow!.webContents.executeJavaScript('(' + (async (location: string) => {
+        const wait = () => new Promise(resolve => setTimeout(resolve, 75));
+        const button = (text: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === text);
+        button('Transactions')!.click();
+        await wait();
+        if (!document.querySelector('.account-card.selected')) document.querySelector<HTMLButtonElement>('.account-card')!.click();
+        await wait();
+        const input = document.querySelector<HTMLInputElement>('.transaction-file-input')!;
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['Date,Description,Amount,Attachment,AttachmentMode\n2026-02-03,Smoke receipt,-12,"' + location + '",managed\n2026-02-04,Linked receipt,-1,"' + location + '",linked'], 'proof.csv'));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change'));
+        await wait();
+        button('Commit to Pending')!.click();
+        for (let attempt = 0; attempt < 50; attempt++) {
+          await wait();
+          const row = document.querySelector<HTMLButtonElement>('[aria-label="Attachments for Smoke receipt"]');
+          if (row?.textContent?.trim() === '1') return true;
+        }
+        return false;
+      }).toString() + ')(' + JSON.stringify(file) + ')');
+      if (!imported) throw new Error('Renderer document import failed.');
+      await fs.unlink(file);
+      const docs = databaseAttachments(requireDatabase()).documents;
+      const linked = docs.find(doc => doc.provider === 'file')!;
+      const managed = docs.find(doc => doc.provider === 'managed')!;
+      if (await host.verify(host.session, linked.id) !== 'missing' || await host.verify(host.session, managed.id) !== 'verified') {
+        throw new Error('Missing original was not distinguished from managed copy.');
+      }
+      console.log('Renderer import, paperclip count and unavailable original passed.');
       const manager = requireDatabaseLifecycle();
       const sample = await fs.realpath(path.join(tmpdir(), 'tallystick-cash-flow-preview-smoke.pdf'));
       const viewer = await display(sample, await inspectFile(sample), mainWindow!);
@@ -541,6 +573,7 @@ void app.whenReady().then(async () => {
       console.log('Isolated PDF viewer passed.');
       const archive = await manager.createArchive(requireDatabaseBytes());
       const preview = await manager.inspectArchive(archive.path);
+      if (preview.manifest.counts.managedFiles !== 1) throw new Error('Missing managed receipt.');
       const restored = await manager.restoreArchive(archive.path, preview.manifest, path.join(desktopSmokeUserData, 'Books', 'Smoke.sqlite'));
       if ((await manager.startup()).file !== restored.path) throw new Error('Smoke archive restore failed.');
       console.log('Desktop archive and separate restore passed.');

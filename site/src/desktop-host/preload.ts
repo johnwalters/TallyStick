@@ -6,6 +6,7 @@ type SyncWriteResult = { ok: true } | { ok: false; error: string };
 const documents = (action: string, ...args: string[]) => ipcRenderer.invoke('documents', action, ...args);
 const bridge: LocalAccountingBridge = {
   attachments: {
+    smoke: process.env['ACCOUNTING_DESKTOP_SMOKE'] === '1',
     session: '',
     pickImportPath: folder => documents(folder ? 'folder' : 'file'),
     prepareBatch: (session, entries) => documents('batch', session, JSON.stringify(entries)),

@@ -98,6 +98,30 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       expect(repo.getDatabaseRevision()).not.toBe(revision);
     });
 
+    it('preserves all three reports when one posted transaction loses its shared receipt', async () => {
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
+      const [first,second] = [...repo.transactions.keys()];
+      app.postWithCategory(first, app.listChartAccounts()[0].id);
+      const reports = () => {
+        const startDate = '2026-01-01', endDate = '2026-12-31';
+        const financial = <T extends {reportId: unknown; generatedAt: string; databaseRevision: unknown}>(
+          {reportId, generatedAt, databaseRevision, ...values}: T) => values;
+        return {
+          profit: app.getProfitLoss(startDate,endDate,'YEAR'),
+          balance: financial(app.getBalanceSheet({asOfDate:endDate,includeZeroBalanceAccounts:false})),
+          cash: financial(app.getCashFlowReport({startDate,endDate})),
+        };
+      };
+      const before = reports();
+      expect(before.profit.netProfitMinor).not.toBe(0n);
+      const service = app.attachments!;
+      const documentId = repo.attachments.documents[0].id;
+      await service.change(service.context(), {action:'detach',transactionIds:[first],documentId});
+      expect(reports()).toEqual(before);
+      expect((await service.list([second]))[0].document.id).toBe(documentId);
+    });
+
     it('shares one statement, changes only selected associations and audits without paths', async () => {
       const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
       const app = TestBed.inject(ACCOUNTING_APPLICATION);

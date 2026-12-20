@@ -721,3 +721,59 @@ test('restores legacy SQLite by migrating a private image before activation', as
   assert.equal(manager.schemaVersion((await manager.startup()).bytes!), 9);
   assert.deepEqual(new Uint8Array(await readFile(source)), bytes);
 });
+
+test('large receipt streams through restore beside another book and survives loss of source volume', async t => {
+  const {manager,activePath,bytes,file,storage} = await archiveBook(t);
+  const data = Buffer.alloc(50 * 1024 ** 2, 65);
+  data.write('%PDF-1.7');
+  await writeFile(file,data);
+  const db = new (await sql()).Database(bytes);
+  db.run('UPDATE attachment_content SET byte_count=?, sha256=?',[data.length,digest(data)]);
+  const image = db.export();
+  db.close();
+  await writeFile(activePath,image);
+  const archive = await manager.createArchive(image);
+  const {manifest} = await manager.inspectArchive(archive.path);
+  const parent = path.dirname(activePath);
+  const sibling = path.join(parent,'other.sqlite');
+  await manager.restoreArchive(archive.path,manifest,sibling);
+  const other = new (await sql()).Database((await manager.startup()).bytes);
+  const graph = databaseAttachments(other);
+  other.close();
+  assert.notEqual(graph.storageId,storage);
+  assert.deepEqual(await readFile(activePath),Buffer.from(image));
+  assert.equal(digest(await readFile(file)),digest(data));
+  await rm(file);
+  assert.equal(digest(await readFile(path.join(parent,graph.contents[0].relativePath))),digest(data));
+});
+
+test('interruption at activation and disk full leave prior book selected on restart', async t => {
+  const {manager,activePath,bytes,file,root,receipt} = await archiveBook(t);
+  const archive = await manager.createArchive(bytes);
+  const {manifest} = await manager.inspectArchive(archive.path);
+  const write = t.mock.method(manager as any,'writeVerifiedDatabase',async () => {
+    throw Object.assign(new Error('disk full'),{code:'ENOSPC'});
+  });
+  await assert.rejects(manager.restoreArchive(archive.path,manifest,path.join(root,'failed.sqlite')), /disk full/);
+  write.mock.restore();
+  assert.equal((await manager.startup()).file,activePath);
+  assert.deepEqual(await readFile(activePath),bytes);
+  assert.deepEqual(await readFile(file),receipt);
+  await rm(file);
+  await assert.rejects(manager.createArchive(bytes));
+  assert.equal((await manager.locations()).latestVerifiedArchivePath,archive.path);
+});
+
+test('rejects truncated, unsafe and incomplete archives before activation', async t => {
+  const {manager,activePath,bytes,root} = await archiveBook(t);
+  const archive = await manager.createArchive(bytes);
+  const original = await readFile(archive.path);
+  const broken = path.join(root,'malformed.tallybackup');
+  for (const buffer of [original.subarray(0,-30),Buffer.from(original.toString('latin1').replaceAll('documents.csv','../escape.csv'),'latin1'),
+      Buffer.from(original.toString('latin1').replaceAll('manifest.json','metadata.json'),'latin1')]) {
+    assert.notDeepEqual(buffer,original);
+    await writeFile(broken,buffer);
+    await assert.rejects(manager.inspectArchive(broken));
+    assert.deepEqual(await readFile(activePath),bytes);
+  }
+});
