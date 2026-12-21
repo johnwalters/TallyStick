@@ -1,45 +1,217 @@
-<dialog (cancel)="closed.emit()" #panel class="report" aria-label="Expense summary">
-  <header><h2>Expense summary</h2><button (click)="closed.emit()">Close</button></header>
-  <div class="line filters">
-    <label>Calendar year<input placeholder="Custom" type="number" min="1000" max="9999" [(ngModel)]="year" (change)="calendar()"></label>
-    <label>From<input type="date" [(ngModel)]="scope.from" (change)="year=null; refresh()"></label>
-    <label>Through<input type="date" [(ngModel)]="scope.through" (change)="year=null; refresh()"></label>
-    <label>Source<select [(ngModel)]="scope.source" (change)="refresh()"><option value="">All sources</option>
-    @for(s of sources; track s.id){<option [value]="s.id">{{s.name}}{{s.archived?' (archived)':''}}</option>}</select></label>
+<dialog
+  (cancel)="$event.preventDefault(); busy ? app.cancelArchive() : closed.emit()"
+  #panel
+  class="report"
+  aria-label="Expense summary"
+>
+  <header>
+    <h2>Expense summary</h2>
+    <button [disabled]="busy" (click)="closed.emit()">Close</button>
+  </header>
+  <fieldset [disabled]="busy || exporting" class="line filters">
+    <label
+      >Calendar year<input
+        placeholder="Custom"
+        type="number"
+        min="1000"
+        max="9999"
+        [(ngModel)]="year"
+        (change)="calendar()"
+    /></label>
+    <label>From<input type="date" [(ngModel)]="scope.from" (change)="year = null; refresh()" /></label>
+    <label>Through<input type="date" [(ngModel)]="scope.through" (change)="year = null; refresh()" /></label>
+    <label
+      >Source<select [(ngModel)]="scope.source" (change)="refresh()">
+        <option value="">All sources</option>
+        @for (s of sources; track s.id) {
+          <option [value]="s.id">{{ s.name }}{{ s.archived ? " (archived)" : "" }}</option>
+        }
+      </select></label
+    >
     <button (click)="refresh()">Refresh</button>
-  </div>
-  @if(error){<p role="alert">{{error}}</p>}
-  @if(report; as r){
-    <p>{{r.book}} · {{r.scope.from}} through {{r.scope.through}} · {{r.source}} · {{r.currency}}</p>
-    @if(detail || exceptions){
-      <header><h3>{{title}}</h3><button (click)="detail=exceptions=undefined">Back to totals</button></header>
-      @if(exceptions){
-        @for(t of exceptions;track t.id){<p>{{t.postingDate}} · {{t.description}} · {{amount(t.amount.minorUnits)}} <button (click)="review.emit(t)">Review transaction</button></p>}
+  </fieldset>
+  @if (completion) {
+    <p role="status" style="overflow-wrap: anywhere">{{ completion }}</p>
+  }
+  @if (error) {
+    <p role="alert">{{ error }}</p>
+  }
+  @if (report; as r) {
+    <p>{{ r.book }} · {{ r.scope.from }} through {{ r.scope.through }} · {{ r.source }} · {{ r.currency }}</p>
+    @if (exporting) {
+      <h3>Export period</h3>
+      <p>
+        {{ r.totals.count }} transactions · {{ r.lines.length }} splits · {{ amount(r.totals.net) }} net paid ·
+        {{ r.documents.length }} attachments
+      </p>
+      <p>
+        {{ r.pending.length }} pending · {{ r.unresolved.length }} posted with unresolved categories. Only posted
+        expense splits are exported.
+      </p>
+      <fieldset [disabled]="busy">
+        <label
+          >Format<select [(ngModel)]="zip">
+            <option [ngValue]="true">ZIP with documents</option>
+            <option [ngValue]="false">CSV only (new folder)</option>
+          </select></label
+        >
+        <p>
+          <label><input type="checkbox" [(ngModel)]="notes" /> Include memo and reference columns</label>
+        </p>
+        <p>
+          For sharing only. These files cannot restore a book. Free text and original receipts may include private or
+          unrelated information. Nothing is automatically redacted.
+        </p>
+        @if (zip) {
+          <p>
+            {{ estimate }} before compression. Selecting a linked file allows TallyStick to read it. Selecting a website
+            allows a direct HTTPS download during export.
+          </p>
+          @for (doc of r.documents; track doc.id) {
+            <label class="receipt-option"
+              ><input
+                type="checkbox"
+                [checked]="selected.has(doc.id)"
+                (change)="selected.has(doc.id) ? selected.delete(doc.id) : selected.add(doc.id)"
+              />
+              {{ doc.name }} ·
+              {{
+                doc.provider === "managed"
+                  ? "Saved copy"
+                  : doc.provider === "web"
+                    ? "Download website document"
+                    : "Read linked file"
+              }}
+              · {{ context.get(doc.transactionId) }}
+              @if (doc.hash && (copies.get(doc.hash) ?? 0) > 1) {
+                <small>Identical file on {{ copies.get(doc.hash) }} entries. Clear all copies to leave it out.</small>
+              }
+            </label>
+          }
+          <p>Identical files share one exported copy. Uncheck every occurrence to leave the file out entirely.</p>
+        }
+      </fieldset>
+      <footer>
+        @if (busy) {
+          <span role="status">{{ progress }}</span
+          ><button (click)="app.cancelArchive()">Cancel export</button>
+        } @else {
+          <button (click)="exporting = false; error = ''">Back</button
+          ><button class="primary" (click)="share()">Choose destination…</button>
+        }
+      </footer>
+    } @else if (detail || exceptions) {
+      <header>
+        <h3>{{ title }}</h3>
+        <button (click)="detail = exceptions = undefined">Back to totals</button>
+      </header>
+      @if (exceptions) {
+        @for (t of exceptions; track t.id) {
+          <p>
+            {{ t.postingDate }} · {{ t.description }} · {{ amount(t.amount.minorUnits) }}
+            <button (click)="review.emit(t)">Review transaction</button>
+          </p>
+        }
       }
-      @if(detail){
+      @if (detail) {
         <p>Signed splits contribute to the total. Full amounts are shown for context only.</p>
-        <table><thead><tr><th>Date / source</th><th>Payee / description</th><th>Category / memo / reference</th><th>Split</th><th>Full amount</th><th>Receipt</th></tr></thead>
-        <tbody>@for(line of detail;track line.splitId){
-          <tr><td>{{line.date}}<br>{{line.source}}</td><td>{{line.payee}}<br>{{line.description}}</td>
-          <td>{{line.path}}<br>{{line.memo}} {{line.reference}}</td><td>{{amount(line.amount)}}</td><td>{{amount(line.original)}}</td>
-          <td>@if(app.attachments){<button (click)="receipt=app.getTransaction(line.transactionId)">📎 {{line.coverage}}</button>} @else { {{line.coverage}} }</td></tr>
-        } @empty {<tr><td colspan="6">No matching splits.</td></tr>}</tbody></table>
+        <table>
+          <thead>
+            <tr>
+              <th>Date / source</th>
+              <th>Payee / description</th>
+              <th>Category / memo / reference</th>
+              <th>Split</th>
+              <th>Full amount</th>
+              <th>Receipt</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (line of detail; track line.splitId) {
+              <tr>
+                <td>{{ line.date }}<br />{{ line.source }}</td>
+                <td>{{ line.payee }}<br />{{ line.description }}</td>
+                <td>{{ line.path }}<br />{{ line.memo }} {{ line.reference }}</td>
+                <td>{{ amount(line.amount) }}</td>
+                <td>{{ amount(line.original) }}</td>
+                <td>
+                  @if (app.attachments) {
+                    <button (click)="receipt = app.getTransaction(line.transactionId)">📎 {{ line.coverage }}</button>
+                  } @else {
+                    {{ line.coverage }}
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6">No matching splits.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
       }
     } @else {
-      <div class="line"><button [disabled]="!r.pending.length" (click)="exceptions=r.pending;title='Pending'">{{r.pending.length}} Pending</button>
-      @if(r.unresolved.length){<button (click)="exceptions=r.unresolved;title='Unresolved categories'">{{r.unresolved.length}} posted with unresolved categories</button>}
-      <span>Only posted expense splits are included.</span></div>
-      <table><thead><tr><th>Category</th><th>Transactions</th><th>With receipts</th><th>Payments</th><th>Refunds</th><th>Net paid</th></tr></thead>
-      <tbody>@for(item of totals;track item.id){
-        <tr [class.total]="!item.id"><td>{{item.path}}</td><td>{{item.count}}</td><td>{{item.covered}} / {{item.count}}</td>
-        <td><button (click)="drill(item,'payments')">{{amount(item.payments)}}</button></td>
-        <td><button (click)="drill(item,'refunds')">{{amount(item.refunds)}}</button></td>
-        <td><button (click)="drill(item,'all')">{{amount(item.net)}}</button></td></tr>
-      }</tbody></table>
-      <p>Click an amount for details. Parent categories include their subcategories. All expenses counts each transaction once.</p>
+      <div class="line">
+        <button [disabled]="!r.pending.length" (click)="exceptions = r.pending; title = 'Pending'">
+          {{ r.pending.length }} Pending
+        </button>
+        @if (r.unresolved.length) {
+          <button (click)="exceptions = r.unresolved; title = 'Unresolved categories'">
+            {{ r.unresolved.length }} posted with unresolved categories
+          </button>
+        }
+        <span>Only posted expense splits are included.</span>
+        <button
+          class="primary"
+          style="margin-left: auto"
+          [disabled]="!r.lines.length || !app.attachments"
+          (click)="openExport()"
+        >
+          Export period
+        </button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Transactions</th>
+            <th>With receipts</th>
+            <th>Payments</th>
+            <th>Refunds</th>
+            <th>Net paid</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of totals; track item.id) {
+            <tr [class.total]="!item.id">
+              <td>{{ item.path }}</td>
+              <td>{{ item.count }}</td>
+              <td>{{ item.covered }} / {{ item.count }}</td>
+              <td>
+                <button (click)="drill(item, 'payments')">{{ amount(item.payments) }}</button>
+              </td>
+              <td>
+                <button (click)="drill(item, 'refunds')">{{ amount(item.refunds) }}</button>
+              </td>
+              <td>
+                <button (click)="drill(item, 'all')">{{ amount(item.net) }}</button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+      <p>
+        Click an amount for details. Parent categories include their subcategories. All expenses counts each transaction
+        once.
+      </p>
     }
   }
 </dialog>
 @if (receipt && app.attachments) {
-  <app-document-panel [service]="app.attachments" [row]="receipt" (changed)="refresh()" (closed)="receipt=undefined" />
+  <app-document-panel
+    [service]="app.attachments"
+    [row]="receipt"
+    (changed)="refresh()"
+    (closed)="receipt = undefined"
+  />
 }

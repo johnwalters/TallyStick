@@ -1,3 +1,8 @@
+import { expenseSmoke } from './expense-smoke';
+import { personalTemplate } from '../shared/personal';
+import { writeExpenses } from './expense-export';
+import { hashBytes } from '../shared/sqlite-revision';
+import type { ExpenseExport } from '../app/core/application-interface/expenses';
 import { removeDeletedCopies } from './deleted-attachments';
 import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { ATTACHMENTS_ENABLED } from '../shared/attachment-release';
@@ -395,6 +400,7 @@ ipcMain.handle('documents', async (event, action: string, ...args: string[]) => 
       finally { if (!host.busy) pendingStore = undefined; }
     }
     if (pendingStore) throw new Error('Wait for the document to finish saving.');
+    if (action === 'choose' && desktopSmokeUserData) return host.chooseFiles(session,async()=>[path.join(await fs.realpath(desktopSmokeUserData!), 'notice.pdf')]);
     if (action === 'choose') return await host.chooseFiles(session, async () => (await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'], filters: [{ name: 'Documents', extensions: ['jpg','jpeg','png','pdf','xlsx'] }],
     })).filePaths);
@@ -465,6 +471,23 @@ ipcMain.handle('database-lifecycle:create-personal', (event, input: import('../s
   await manager.createPersonal(choice.filePath,input);
   scheduleRestart();
   return true;
+}));
+ipcMain.handle('expenses:export', (event,input:ExpenseExport) => archiveOperation(async progress=>{
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame || !databaseStore) throw Error('Open the main window.');
+  const parent=mainWindow;
+  const revision = 'sqlite:'+CURRENT_SQLITE_SCHEMA_VERSION+':'+hashBytes(requireDatabaseBytes());
+  if(input.report.revision!==revision) throw Error('This book changed. Refresh the summary before exporting.');
+  const host = await databaseStore.attachments(AttachmentStore);
+  const choice=desktopSmokeUserData ? {canceled:false,filePaths:[desktopSmokeUserData]} : await dialog.showOpenDialog(parent,{title:'Choose where to save the expense export',properties:['openDirectory','createDirectory']});
+  if (choice.canceled || !choice.filePaths[0]) return {};
+  const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+  const target=path.join(choice.filePaths[0],'Expenses-'+stamp+(input.zip?'.zip':''));
+  return writeExpenses(target,input,host, async doc=>{
+    const answer=await dialog.showMessageBox(parent,{message:'Cannot include “'+doc.name+'”',
+      detail:'The file is missing, changed or unavailable. Reconnect the drive and retry, or stop to repair the attachment on its transaction.',
+      buttons:['Retry','Review attachment','Continue without file','Cancel'],cancelId:3,defaultId:3});
+    return (['retry','repair','omit','cancel'] as const)[answer.response];
+  },progress);
 }));
 ipcMain.handle('database-lifecycle:select', (_event, recent?: string) => exclusive(async () => {
   const result = await chooseBook(requireDatabaseLifecycle(), dialog, recent);
@@ -633,6 +656,14 @@ void app.whenReady().then(async () => {
       const restored = await manager.restoreArchive(archive.path, preview.manifest, path.join(desktopSmokeUserData, 'Books', 'Smoke.sqlite'));
       if ((await manager.startup()).file !== restored.path) throw new Error('Smoke archive restore failed.');
       console.log('Desktop archive and separate restore passed.');
+      await manager.createPersonal(path.join(desktopSmokeUserData,'Books','Personal.sqlite'),{
+        name:'Personal Expenses',year:2026,categories:personalTemplate.groups.flatMap(g=>g.categories)});
+      const personal=await manager.startup();
+      databaseStore.open(personal.bytes,personal.file);
+      await fs.copyFile(sample,path.join(desktopSmokeUserData,'notice.pdf'));
+      await mainWindow!.loadFile(rendererIndexPath);
+      await expenseSmoke(mainWindow!);
+      console.log('Personal template, manual DMV payment, receipt, summary and ZIP export passed.');
       app.exit(0);
     } catch (error) {
       console.error(error);

@@ -39,7 +39,7 @@ export async function pack(folder: string, target: string, manifest: ArchiveMani
 
 // Read only into a newly allocated private directory. Never trust ZIP paths,
 // permissions, declared lengths or the supplied inventory.
-export async function unpack(source: string, folder: string, progress: Progress) {
+export async function unpack(source: string, folder: string, progress: Progress, sharingFiles?: ReadonlyMap<string,number>) {
   const zip = await openPromise(source, { strictFileNames: true, autoClose: false });
   const seen = new Set<string>();
   const files: Inventory = [];
@@ -50,7 +50,8 @@ export async function unpack(source: string, folder: string, progress: Progress)
       progress.signal?.throwIfAborted();
       const name = entry.fileName;
       const type = (entry.externalFileAttributes >>> 16) & 0o170000;
-      const max = limit(name);
+      const max = sharingFiles ? sharingFiles.get(name) : limit(name);
+      if (max === undefined) throw Error('Unexpected export file.');
       if (seen.has(name.toLowerCase()) || entry.isEncrypted() || (type && type !== 0o100000) ||
           !Number.isSafeInteger(entry.uncompressedSize) || entry.uncompressedSize > max ||
           expanded + entry.uncompressedSize > format.maxExpandedBytes) throw new Error('Unsafe or oversized archive entry.');
@@ -77,7 +78,7 @@ export async function unpack(source: string, folder: string, progress: Progress)
       if (name !== format.manifest) files.push({ relativePath: name, byteCount, sha256: hash.digest('hex') });
       progress.report?.('Verifying file ' + seen.size + ' of ' + zip.entryCount);
     }
-    if (seen.size !== zip.entryCount || !seen.has(format.manifest)) throw new Error('Incomplete archive.');
+    if (seen.size !== zip.entryCount || (sharingFiles ? seen.size !== sharingFiles.size : !seen.has(format.manifest))) throw new Error('Incomplete archive.');
     return files;
   } finally { zip.close(); }
 }

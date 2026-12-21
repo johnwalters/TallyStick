@@ -1065,6 +1065,14 @@ export class DefaultAccountingApplication implements AccountingApplication {
     };
   }
 
+  async exportExpenses(report: import('../application-interface/expenses').ExpenseReport, options: import('../application-interface/expenses').ExpenseOptions) {
+    const current = this.expenseSummary(report.scope);
+    if (current.revision !== report.revision) throw Error('This book has changed. Refresh the summary before exporting.');
+    const {pending,unresolved,categories,...data} = current;
+    if (!options.notes) for (const line of data.lines) line.memo = line.reference = '';
+    return this.databaseLifecycle.exportExpenses({...options,report:{...data,pending:pending.length,unresolved:unresolved.length}});
+  }
+
   expenseSummary(scope: import('../application-interface/expenses').ExpenseScope) {
     return summarizeExpenses(this.repository,scope);
   }

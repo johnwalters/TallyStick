@@ -205,3 +205,69 @@ test('manual receipts can retry after a failed copy without publishing partial f
   for (const item of batch.items) assert.equal(await host.verify(host.session,item.document.id),'verified');
   await assert.rejects(host.prepareManual(host.session,tokens));
 });
+
+test('reconstructs net paid from the sharing ZIP without the book or originals',async t=>{
+  const { writeExpenses } = await import('./expense-export');
+  const { openPromise } = await import('yauzl');
+  const Papa = (await import('papaparse')).default;
+  const {host,receipt,base,prepare,save,graph}=await fixture(t);
+  const documents:import('../app/core/application-interface/expenses').ExpenseDocument[]=[];
+  for(let i=0;i<4;i++) {
+    if(i===2) await writeFile(receipt,'%PDF-1.7 second notice');
+    const prepared=await prepare(receipt,i===3?'linked':'managed');
+    save(prepared);
+    await host.finish(host.session,prepared.operationId);
+    const doc=prepared.document;
+    graph.links[i].transactionId='private-'+i;
+    documents.push({transactionId:'private-'+i,id:doc.id,name:doc.originalName,provider:doc.provider});
+  }
+  await rm(receipt);
+  const amounts=[-48500n,-120000n,3500n,-6000n,-4000n];
+  const lines=amounts.map((amount,i)=>({
+    transactionId:'private-'+Math.min(i,3),splitId:'split-'+i,categoryId:String(i===2?0:i),path:['Vehicle','Taxes','Vehicle','Repairs','Improvements'][i],
+    ancestors:[],source:'Personal Expenses',date:'2026-01-01',payee:'=PAY()',description:'É, notice',memo:'omit me',reference:'omit me',
+    original:i>=3?-10000n:amount,amount,coverage:'Managed',
+  }));
+  const input:import('../app/core/application-interface/expenses').ExpenseExport={zip:true,notes:false,selected:documents.map(d=>d.id),
+    report:{scope:{from:'2026-01-01',through:'2026-12-31',source:''},book:'Personal',currency:'USD',source:'All sources',revision:'fixture',
+      totals:{id:'',path:'',payments:178500n,refunds:3500n,net:175000n,count:4,covered:4},lines,documents,pending:1,unresolved:0}};
+  const out=join(base,'share.zip');
+  const folder=join(base,'tables');
+  await writeExpenses(folder,{...input,zip:false},host,async()=>assert.fail());
+  assert.equal((await readdir(folder)).length,5);
+  assert.equal((await writeExpenses(out,input,host,async()=>'repair')).repair,'private-3');
+  assert.deepEqual(await writeExpenses(out,input,host,async()=>'cancel'),{});
+  await assert.rejects(readFile(out),/ENOENT/);
+  const fault = t.mock.method(host,'resolve',async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});});
+  await assert.rejects(writeExpenses(out,input,host,async()=>assert.fail()), /disk full/);
+  fault.mock.restore();
+  const stop=new AbortController();
+  stop.abort();
+  await assert.rejects(writeExpenses(out,input,host,async()=>'omit',{signal:stop.signal}));
+  assert.equal((await writeExpenses(out,input,host,async()=>'omit')).omitted,1);
+  await assert.rejects(writeExpenses(out,input,host,async()=>'omit'),/EEXIST/);
+  await rm(join(base,'Attachments'),{recursive:true});
+  const zip=await openPromise(out,{autoClose:false});
+  const files=new Map<string,Buffer>();
+  try {
+    for await(const item of zip.eachEntry()) {
+      const chunks:Buffer[]=[];
+      for await(const chunk of await zip.openReadStreamPromise(item) as unknown as AsyncIterable<Buffer>) chunks.push(chunk);
+      files.set(item.fileName,Buffer.concat(chunks));
+    }
+  } finally {zip.close();}
+  const table=(name:string)=>Papa.parse<Record<string,string>>(files.get(name+'.csv')!.toString(),{header:true,skipEmptyLines:true}).data;
+  assert.equal(files.size,7);
+  assert.equal(table('Splits').reduce((n,row)=>n-Number(row['Amount']),0),1750);
+  assert.equal(table('Summary').reduce((n,row)=>n+Number(row['Net paid']),0),1750);
+  assert.equal(table('Transactions').length,4);
+  assert.equal(table('Transactions')[0]['Payee'],"'=PAY()");
+  assert.equal(table('Transactions')[0]['Description'],'É, notice');
+  assert.doesNotMatch(files.get('Transactions.csv')!.toString(),/private-|omit me/);
+  const docs=table('Documents');
+  assert.equal(docs[0]['File'],docs[1]['File']);
+  assert.notEqual(docs[0]['File'],docs[2]['File']);
+  assert.equal(docs[3]['Status'],'Omitted');
+  assert.match(files.get(docs[0]['File'])!.toString(),/^%PDF/);
+  assert.doesNotMatch(files.get('Documents.csv')!.toString(),/private-|Volumes|tallystick.sqlite/);
+});

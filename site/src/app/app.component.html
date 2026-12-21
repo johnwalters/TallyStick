@@ -928,7 +928,7 @@
 </main>
 </div>
 <router-outlet />
-@defer (when expensesOpen) { @if (expensesOpen) { <app-expenses (closed)="expensesOpen=false" (review)="reviewExpense($event)" /> } }
+@defer (when expensesOpen) { @if (expensesOpen) { <app-expenses (closed)="expensesOpen=false; refresh()" (review)="reviewExpense($event)" /> } }
 @defer (when manualOpen) { @if (manualOpen) { <app-manual-entry [source]="selectedAccountId" (closed)="finishEntry($event)" /> } }
 @defer (when newBook) { @if (newBook) { <app-new-book (closed)="newBook=false" /> } }
 <app-attachment-hover #receiptHover />

@@ -107,6 +107,17 @@ by hand: `site/release-metadata.json` is the source of truth, and
 `desktop:package` owns its increment. Regular builds, tests, and smoke runs do
 not change it.
 
+## Personal expenses and receipts
+
+Choose **Database → New database** and review the Personal Expenses template. Set the book name and year, edit the starter categories and choose a new database file. The Personal Expenses account starts at zero. Its total tracks recorded activity, so you can use the same book across years without reconciling a bank balance.
+
+1. In **Transactions**, select the account and choose **Add transaction**. Enter a positive amount and select **Payment** or **Refund**. TallyStick stores payments as negative and refunds as positive.
+2. For example, enter a $485 payment to the DMV, choose **Vehicle Registration**, attach the renewal notice and choose **Save and post**. Use **Save to Pending** if you want to finish categorizing later. CSV and Excel imports also work.
+3. Open **Expense summary** to see posted expenses across accounts. Select a year or date range and optionally narrow it to a source. Click an amount to inspect the contributing splits and receipts. A $35 refund against the DMV payment brings net paid to $450. Pending items appear separately.
+4. Choose **Export period** to save CSV tables or a ZIP with supporting documents. Managed copies are selected by default for the ZIP. Review linked files, web downloads and optional notes before sharing. Original documents and free text may contain private details. TallyStick saves the export locally and leaves tax interpretation to you.
+
+Use **Database → Back Up Now** for a restorable book. The expense ZIP is for sharing selected records only.
+
 ## Importing categories
 
 In **Transactions → Upload file**, choose **Download CSV template**. Replace both examples with your own transactions. Use negative amounts for payments and positive amounts for deposits. Leave unused attachment columns blank.

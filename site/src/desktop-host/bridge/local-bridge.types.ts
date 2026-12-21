@@ -1,3 +1,4 @@
+import type { ExpenseExport, ExpenseResult } from '../../app/core/application-interface/expenses';
 export interface LocalAccountingBridge {
   readonly attachments?: import('./attachment-bridge.types').AttachmentBridge;
   chooseAndReadFile(): Promise<{ fileName: string; content: Uint8Array } | undefined>;
@@ -10,6 +11,7 @@ export interface LocalAccountingBridge {
     close(): Promise<void>;
   };
   databaseLifecycle: {
+    exportExpenses(input: ExpenseExport): Promise<ExpenseResult>;
     createPersonal(input: import('../../shared/personal').PersonalBook): Promise<boolean>;
     getLocations(): Promise<{
       currentDatabasePath: string;

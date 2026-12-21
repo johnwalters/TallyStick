@@ -1,3 +1,4 @@
+import { hashBytes } from '../../../shared/sqlite-revision';
 import { readAttachments, writeAttachments } from '../sqlite-gateway/schema-v9-migration';
 import { newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { Injectable } from '@angular/core';
@@ -176,7 +177,7 @@ export class SqliteAccountingRepository implements AccountingRepository {
   getDatabaseRevision(): DatabaseRevision {
     this.requireInitialized();
     const bytes = this.database.exportBytes();
-    return databaseRevision(`sqlite:${this.database.schemaVersion()}:${this.hashBytes(bytes)}`);
+    return databaseRevision(`sqlite:${this.database.schemaVersion()}:${hashBytes(bytes)}`);
   }
 
   getCashFlowClassification(accountRole: 'FINANCIAL_SOURCE' | 'CHART', accountId: string): CashFlowClassificationRecord | undefined {
@@ -762,15 +763,6 @@ export class SqliteAccountingRepository implements AccountingRepository {
       modifiedAt: timestamp,
     };
     return this.companyProfile;
-  }
-
-  private hashBytes(bytes: Uint8Array): string {
-    let hash = 2166136261;
-    for (const byte of bytes) {
-      hash ^= byte;
-      hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(16);
   }
 
   private bigInt(value: unknown): bigint {

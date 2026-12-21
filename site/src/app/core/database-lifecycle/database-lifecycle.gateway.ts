@@ -1,7 +1,9 @@
+import type { ExpenseExport, ExpenseResult } from '../application-interface/expenses';
 import { InjectionToken } from '@angular/core';
 import { DatabaseFileOperationResult, DatabaseLocations } from '../application-interface/accounting.application';
 
 interface DatabaseLifecycleBridge {
+  exportExpenses(input: ExpenseExport): Promise<ExpenseResult>;
   createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
   getLocations(): Promise<Omit<DatabaseLocations, 'desktopAvailable'>>;
   chooseBackupDirectory(): Promise<Omit<DatabaseLocations, 'desktopAvailable'> | undefined>;
@@ -14,6 +16,7 @@ interface DatabaseLifecycleBridge {
 }
 
 export interface DatabaseLifecycleGateway {
+  exportExpenses(input: ExpenseExport): Promise<ExpenseResult>;
   createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
   getLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
@@ -26,6 +29,7 @@ export interface DatabaseLifecycleGateway {
 }
 
 export class DesktopDatabaseLifecycleGateway implements DatabaseLifecycleGateway {
+  exportExpenses(input: ExpenseExport) { return this.requireBridge().exportExpenses(input); }
   createPersonal(input: import('../../../shared/personal').PersonalBook) { return this.requireBridge().createPersonal(input); }
   async getLocations(): Promise<DatabaseLocations> {
     const bridge = this.bridge();
