@@ -58,6 +58,9 @@
     <div class="section-heading-actions"><button type="button" class="quiet-button" (click)="openClassificationReview($any($event.currentTarget))">Review classifications</button><button type="button" class="primary-button" (click)="openNewGenericAccount('FINANCIAL_SOURCE')">Add account</button></div>
   </section>
 
+  @if (!accounts.length) {
+    <p>Choose <strong>Add account</strong> to record or import transactions. Set up your categories in <strong>Chart of Accounts</strong>.</p>
+  }
   <section class="account-grid">
     @for (account of accounts; track account.id) {
       <div class="account-tile" [class.archived]="account.archived">
@@ -165,7 +168,7 @@
     <div class="register-title">
       <p class="eyebrow">02 · REVIEW</p>
       <h2>Transactions</h2>
-      <button class="primary-button" (click)="manualOpen=true">Add transaction</button>
+      <button class="primary-button" [disabled]="!accounts.length" (click)="manualOpen=true">Add transaction</button>
       <button class="quiet-button" (click)="expensesOpen=true">Expense summary</button>
       <p class="account-context"><span>Account owner</span><strong>{{ transactionAccountOwner }}</strong>@if (selectedAccount) { <small>{{ selectedAccount.name }}</small> }</p>
       <p class="pending-review-count" title="All accounts in this book"><strong>{{ pendingReviewCount }}</strong> {{ pendingReviewCount === 1 ? 'transaction' : 'transactions' }} awaiting review.</p>

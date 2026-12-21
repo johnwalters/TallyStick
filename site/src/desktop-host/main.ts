@@ -1,5 +1,5 @@
 import { expenseSmoke } from './expense-smoke';
-import { personalTemplate } from '../shared/personal';
+import { starterBook, validateBook, templates } from '../shared/book-templates';
 import { writeExpenses } from './expense-export';
 import { hashBytes } from '../shared/sqlite-revision';
 import type { ExpenseExport } from '../app/core/application-interface/expenses';
@@ -457,18 +457,20 @@ async function exclusive<T>(work: () => Promise<T>): Promise<T> {
   try { return await work(); } finally { changingBooks = false; }
 }
 
-ipcMain.handle('database-lifecycle:create-personal', (event, input: import('../shared/personal').PersonalBook) => exclusive(async () => {
+ipcMain.handle('database-lifecycle:create-book', (event, input: import('../shared/book-templates').NewBookInput) => exclusive(async () => {
   if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw Error('Open the main window.');
   const manager = requireDatabaseLifecycle();
   const current = (await manager.locations()).currentDatabasePath;
+  validateBook(input);
+  const filename = input.name.trim().replace(/[\\/:\x00-\x1f]/g,'-').replace(/^\.+/,'').trim() || templates[input.template].label;
   const choice = await dialog.showSaveDialog(mainWindow, { title: 'Choose an unused SQLite filename',
-    defaultPath: path.join(path.dirname(current), 'Personal Expenses.sqlite'), filters: [{name:'SQLite',extensions:['sqlite']}] });
+    defaultPath: path.join(path.dirname(current), filename + '.sqlite'), filters: [{name:'SQLite',extensions:['sqlite']}] });
   if (choice.canceled || !choice.filePath) return false;
   const answer = await dialog.showMessageBox(mainWindow, { message: 'Create and open “'+input.name+'”?',
     detail: ['Current book',current,'','New book',choice.filePath,'','TallyStick will restart. Your current book stays in place.'].join('\n'),
     buttons: ['Cancel','Create and open'], defaultId: 1, cancelId: 0 });
   if (answer.response !== 1) return false;
-  await manager.createPersonal(choice.filePath,input);
+  await manager.createBook(choice.filePath,input);
   scheduleRestart();
   return true;
 }));
@@ -656,8 +658,7 @@ void app.whenReady().then(async () => {
       const restored = await manager.restoreArchive(archive.path, preview.manifest, path.join(desktopSmokeUserData, 'Books', 'Smoke.sqlite'));
       if ((await manager.startup()).file !== restored.path) throw new Error('Smoke archive restore failed.');
       console.log('Desktop archive and separate restore passed.');
-      await manager.createPersonal(path.join(desktopSmokeUserData,'Books','Personal.sqlite'),{
-        name:'Personal Expenses',year:2026,categories:personalTemplate.groups.flatMap(g=>g.categories)});
+      await manager.createBook(path.join(desktopSmokeUserData,'Books','Personal.sqlite'),starterBook('personal',2026));
       const personal=await manager.startup();
       databaseStore.open(personal.bytes,personal.file);
       await fs.copyFile(sample,path.join(desktopSmokeUserData,'notice.pdf'));

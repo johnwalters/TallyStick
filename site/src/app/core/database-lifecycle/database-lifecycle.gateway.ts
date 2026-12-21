@@ -4,7 +4,7 @@ import { DatabaseFileOperationResult, DatabaseLocations } from '../application-i
 
 interface DatabaseLifecycleBridge {
   exportExpenses(input: ExpenseExport): Promise<ExpenseResult>;
-  createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
+  createBook(input: import('../../../shared/book-templates').NewBookInput): Promise<boolean>;
   getLocations(): Promise<Omit<DatabaseLocations, 'desktopAvailable'>>;
   chooseBackupDirectory(): Promise<Omit<DatabaseLocations, 'desktopAvailable'> | undefined>;
   cancelArchive(): void;
@@ -17,7 +17,7 @@ interface DatabaseLifecycleBridge {
 
 export interface DatabaseLifecycleGateway {
   exportExpenses(input: ExpenseExport): Promise<ExpenseResult>;
-  createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
+  createBook(input: import('../../../shared/book-templates').NewBookInput): Promise<boolean>;
   getLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
   cancelArchive(): void;
@@ -30,7 +30,7 @@ export interface DatabaseLifecycleGateway {
 
 export class DesktopDatabaseLifecycleGateway implements DatabaseLifecycleGateway {
   exportExpenses(input: ExpenseExport) { return this.requireBridge().exportExpenses(input); }
-  createPersonal(input: import('../../../shared/personal').PersonalBook) { return this.requireBridge().createPersonal(input); }
+  createBook(input: import('../../../shared/book-templates').NewBookInput) { return this.requireBridge().createBook(input); }
   async getLocations(): Promise<DatabaseLocations> {
     const bridge = this.bridge();
     if (!bridge) return { currentDatabasePath: '', desktopAvailable: false };

@@ -1,0 +1,48 @@
+dialog {
+  width: min(880px, 90vw);
+}
+h2 {
+  margin-bottom: 16px;
+}
+h3 {
+  border-top: 1px solid #dce5de;
+  padding-top: 16px;
+}
+.category-row,
+.source-row {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.1fr) 40px;
+  align-items: center;
+}
+.source-row {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 40px;
+}
+.headings,
+footer span {
+  font-size: 13px;
+  font-weight: 600;
+  color: #49625c;
+}
+footer span {
+  margin-right: auto;
+}
+footer [role='alert'] {
+  width: 100%;
+}
+@media (max-width: 680px) {
+  .headings {
+    display: none;
+  }
+  .category-row:not(.headings) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px;
+  }
+  .category-row input {
+    grid-column: 1/3;
+  }
+  .category-row button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}

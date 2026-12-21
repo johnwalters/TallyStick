@@ -18,6 +18,29 @@ export async function expenseSmoke(window: BrowserWindow) {
           );
         };
         await until(() => button('Add transaction'), 'startup');
+        button('Database')!.click();
+        await until(() => button('New database'), 'database view');
+        button('New database')!.click();
+        const picker = () => document.querySelector<HTMLSelectElement>('app-new-book select');
+        await until(() => picker(), 'template selection');
+        for (const [key, expected] of [
+          ['rental', 'Rental Income'],
+          ['business', 'Sales'],
+          ['blank', ''],
+          ['personal', 'Property Taxes'],
+        ]) {
+          picker()!.value = key;
+          picker()!.dispatchEvent(new Event('change', { bubbles: true }));
+          await until(
+            () =>
+              (document.querySelector<HTMLInputElement>('app-new-book [aria-label="Category name"]')?.value ?? '') ===
+              expected,
+            key + ' categories',
+          );
+        }
+        document.querySelector<HTMLButtonElement>('app-new-book footer button')!.click();
+        button('Transactions')!.click();
+        await until(() => button('Add transaction'), 'return to transactions');
         button('Add transaction')!.click();
         await until(() => button('Save and post'), 'manual dialog');
         const field = (label: string, value: string) => {

@@ -107,6 +107,21 @@ by hand: `site/release-metadata.json` is the source of truth, and
 `desktop:package` owns its increment. Regular builds, tests, and smoke runs do
 not change it.
 
+## Creating a database
+
+Choose **Database → New database**, select a template, enter a book name and starting year, then review the accounts. Source accounts hold transactions. Chart of Accounts categories describe what those transactions are for.
+
+| Template | Source accounts | Starter categories |
+| --- | --- | --- |
+| Business | Business Checking | Sales, services, cost of goods sold, expenses, assets, liabilities and equity |
+| Income Property | Checking and Depreciation Adjustments | Rental income, mortgage interest and principal, real estate taxes, insurance, repairs, management fees, depreciation and property assets |
+| Personal Expenses | Personal Expenses | Home, vehicle, health, giving and government payments |
+| Blank | None | None |
+
+You can rename, add or remove accounts and change their types before choosing **Choose location…**. Pick an unused file and confirm **Create and open**. TallyStick restarts with the new book. The previous book stays in place and can be reopened with **Select database**.
+
+Every template creates an independent book with zero balances and no transactions, rules or receipts. Templates only set up the initial accounts. All books have the same features. For an empty book, start with **Transactions → Add account** and **Chart of Accounts**.
+
 ## Personal expenses and receipts
 
 Choose **Database → New database** and review the Personal Expenses template. Set the book name and year, edit the starter categories and choose a new database file. The Personal Expenses account starts at zero. Its total tracks recorded activity, so you can use the same book across years without reconciling a bank balance.

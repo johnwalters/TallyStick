@@ -108,7 +108,7 @@ export interface DatabaseFileOperationResult {
 
 export interface AccountingApplication {
   readonly attachments?: import('./attachments').AttachmentCommands;
-  createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
+  createBook(input: import('../../../shared/book-templates').NewBookInput): Promise<boolean>;
   getCompany(): Company;
   getCompanyProfile(): CompanyProfile;
   updateCompanyProfile(command: UpdateCompanyProfileCommand): CompanyProfile;

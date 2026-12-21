@@ -35,7 +35,7 @@ const bridge: LocalAccountingBridge = {
   },
   databaseLifecycle: {
     exportExpenses: input => ipcRenderer.invoke('expenses:export',input),
-    createPersonal: input => ipcRenderer.invoke('database-lifecycle:create-personal', input),
+    createBook: input => ipcRenderer.invoke('database-lifecycle:create-book', input),
     getLocations: () => ipcRenderer.invoke('database-lifecycle:get-locations'),
     chooseBackupDirectory: () => ipcRenderer.invoke('database-lifecycle:choose-backup-directory'),
     cancelArchive: () => ipcRenderer.send('archive:cancel'),

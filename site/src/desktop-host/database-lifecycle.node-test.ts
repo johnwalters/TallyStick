@@ -957,14 +957,14 @@ test('schema 9 shared receipts become independent on upgrade and archive restore
 test('personal books are empty and independent and creation is exclusive', async t => {
   const {manager,root,backupDirectory,activePath} = await fixture();
   t.after(()=>rm(root,{recursive:true,force:true}));
-  const {personalTemplate} = await import('../shared/personal');
-  const input = {name:'Personal Expenses',year:2026,categories: personalTemplate.groups.flatMap(group=>group.categories)};
+  const {starterBook} = await import('../shared/book-templates');
+  const input = starterBook('personal',2026);
   const first = path.join(root,'one.sqlite');
-  await assert.rejects(manager.createPersonal(path.join(backupDirectory,'bad.sqlite'),input));
+  await assert.rejects(manager.createBook(path.join(backupDirectory,'bad.sqlite'),input));
   assert.equal((await manager.locations()).currentDatabasePath,activePath);
   const identities = new Set();
   for (const file of [first,path.join(root,'two.sqlite')]) {
-    await manager.createPersonal(file,input);
+    await manager.createBook(file,input);
     const {bytes} = await manager.startup();
     const db = new (await sql()).Database(bytes!);
     identities.add(databaseAttachments(db).storageId);
@@ -977,7 +977,48 @@ test('personal books are empty and independent and creation is exclusive', async
   }
   assert.equal(identities.size,4);
   const before = await readFile(first);
-  await assert.rejects(manager.createPersonal(first,input));
+  await assert.rejects(manager.createBook(first,input));
   assert.deepEqual(await readFile(first),before);
   assert.equal((await manager.locations()).currentDatabasePath,path.join(root,'two.sqlite'));
+});
+
+test('new templates reopen with only their selected sources and typed chart accounts', async t => {
+  const {manager,root} = await fixture();
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const {starterBook,templates}=await import('../shared/book-templates');
+  for(const key of ['business','rental','blank','personal'] as const){
+    const input=starterBook(key,2026);
+    input.name='Test '+key;
+    if(key==='business'){
+      input.sources[0].name='Custom Checking';
+      input.sources.push({kind:'Credit Card',name:'Card'});
+      input.categories=input.categories.filter(item=>item.name!=='Meals');
+    }
+    const file=path.join(root,key+'.sqlite');
+    await manager.createBook(file,input);
+    const {bytes}=await manager.startup();
+    const db=new (await sql()).Database(bytes!);
+    try {
+      const rows=(query:string)=>db.exec(query)[0]?.values??[];
+      assert.deepEqual(rows('SELECT name,account_type,detail_type FROM chart_account ORDER BY display_order'),
+        input.categories.map(c=>[c.name,c.accountType,c.detailType]));
+      assert.deepEqual(rows('SELECT name,detail_type FROM financial_account ORDER BY name'),
+        input.sources.map(s=>[s.name,s.kind]).sort());
+      assert.deepEqual(rows('SELECT count(*) FROM chart_account_cash_flow_classification'),[[input.categories.length]]);
+      assert.deepEqual(rows('SELECT count(*) FROM financial_account_cash_flow_classification'),[[input.sources.length]]);
+      assert.deepEqual(rows('SELECT reason FROM audit_event'),[[templates[key].label+' v1']]);
+      assert.deepEqual(rows('SELECT * FROM transaction_record'),[]);
+      if(key==='business')assert.deepEqual(rows('SELECT DISTINCT type FROM chart_account ORDER BY type').flat(),
+        ['ASSET','COGS','EQUITY','EXPENSE','INCOME','LIABILITY','OTHER_EXPENSE','OTHER_INCOME']);
+      if(key==='rental')assert.deepEqual(rows("SELECT name,type FROM chart_account WHERE name IN ('Rental Income','Mortgage Interest','Mortgage Principal','Depreciation','Interest Income') ORDER BY name"),
+        [['Depreciation','OTHER_EXPENSE'],['Interest Income','OTHER_INCOME'],['Mortgage Interest','EXPENSE'],['Mortgage Principal','LIABILITY'],['Rental Income','INCOME']]);
+      if(key==='blank')assert.deepEqual([input.sources.length,input.categories.length],[0,0]);
+    }finally{db.close();}
+    const bad=starterBook('rental',2026);
+    bad.categories[0].detailType='Checking';
+    await assert.rejects(manager.createBook(path.join(root,'bad.sqlite'),bad),/valid detail/);
+    bad.categories[0].name=' checking ';
+    await assert.rejects(manager.createBook(path.join(root,'bad.sqlite'),bad),/appears twice/);
+    assert.equal((await manager.locations()).currentDatabasePath,file);
+  }
 });

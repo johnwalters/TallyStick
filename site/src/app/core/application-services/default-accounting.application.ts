@@ -225,7 +225,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
     this.seed();
   }
 
-  createPersonal(input: import('../../../shared/personal').PersonalBook) { return this.databaseLifecycle.createPersonal(input); }
+  createBook(input: import('../../../shared/book-templates').NewBookInput) { return this.databaseLifecycle.createBook(input); }
 
   getCompany() {
     return structuredClone(this.repository.company);

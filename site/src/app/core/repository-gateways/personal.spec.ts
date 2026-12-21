@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import initSqlJs from 'sql.js';
 import * as XLSX from 'xlsx';
-import { personalTemplate } from '../../../shared/personal';
+import { starterBook } from '../../../shared/book-templates';
 import { ACCOUNTING_APPLICATION, AccountingApplication } from '../application-interface/accounting.application';
 import { ManualEntry } from '../application-interface/manual';
 import {
@@ -11,7 +11,7 @@ import {
 import { BackupBundleService } from '../backup-services/backup-bundle.service';
 import { ImportPipelineService } from '../import-services/import-pipeline.service';
 import { SqliteDatabaseGateway } from '../sqlite-gateway/sqlite-database.gateway';
-import { personalDatabase } from '../sqlite-gateway/personal-book';
+import { templateDatabase } from '../sqlite-gateway/template-book';
 import { ACCOUNTING_REPOSITORY, AccountingRepository } from './accounting.repository';
 import { InMemoryAccountingRepository } from './in-memory-accounting.repository';
 import { SqliteAccountingRepository } from './sqlite-accounting.repository';
@@ -39,10 +39,9 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       if (repo instanceof SqliteAccountingRepository) {
         const sql = await initSqlJs({ locateFile: (file) => 'assets/' + file });
         await repo.initialize(
-          personalDatabase(sql, {
+          templateDatabase(sql, {
+            ...starterBook('personal', 2026),
             name: 'Household',
-            year: 2026,
-            categories: personalTemplate.groups.flatMap((g) => g.categories),
           }),
         );
       }
@@ -181,3 +180,40 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
     });
   });
 }
+
+describe('database template startup', () => {
+  for (const template of ['business', 'rental', 'blank', 'personal'] as const) {
+    it('opens ' + template + ' without filling in demo or removed accounts', async () => {
+      TestBed.configureTestingModule({
+        providers: [
+          SqliteDatabaseGateway,
+          ImportPipelineService,
+          BackupBundleService,
+          { provide: ACCOUNTING_REPOSITORY, useClass: SqliteAccountingRepository },
+          { provide: ACCOUNTING_APPLICATION, useClass: DefaultAccountingApplication },
+        ],
+      });
+      const input = starterBook(template, 2025);
+      input.name = 'Example';
+      input.categories = input.categories.filter((c) => c.name !== 'Advertising and Marketing');
+      const sql = await initSqlJs({ locateFile: (file) => 'assets/' + file });
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY) as SqliteAccountingRepository;
+      await repo.initialize(templateDatabase(sql, input));
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      expect(app.getCompany().activeTaxYear).toBe(2025);
+      expect(
+        app
+          .listAccounts()
+          .map((a) => a.name)
+          .sort(),
+      ).toEqual(input.sources.map((s) => s.name).sort());
+      expect(
+        app
+          .listChartAccounts()
+          .map((c) => c.name)
+          .sort(),
+      ).toEqual(input.categories.map((c) => c.name).sort());
+      expect(app.expenseSummary({ from: '2025-01-01', through: '2025-12-31', source: '' }).totals.count).toBe(0);
+    });
+  }
+});

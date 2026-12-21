@@ -1,5 +1,5 @@
-import { PersonalBook } from '../shared/personal';
-import { personalDatabase } from '../app/core/sqlite-gateway/personal-book';
+import { NewBookInput } from '../shared/book-templates';
+import { templateDatabase } from '../app/core/sqlite-gateway/template-book';
 import { SCHEMA_10_VERSION, validateSchema10Database } from '../app/core/sqlite-gateway/schema-v10-migration';
 import { migrateDatabase } from '../app/core/sqlite-gateway/migrate-database';
 import { randomUUID } from 'node:crypto';
@@ -87,10 +87,10 @@ export class DatabaseLifecycleManager {
     }, progress);
   }
 
-  async createPersonal(destination: string, input: PersonalBook) {
+  async createBook(destination: string, input: NewBookInput) {
     const settings = await this.readSettings();
     const target = await this.newTarget(destination, settings);
-    const image = personalDatabase(this.sql, input);
+    const image = templateDatabase(this.sql, input);
     this.validateDatabase(image);
     settings.databases[target] = { displayName: input.name.trim() };
     settings.currentDatabasePath = target;

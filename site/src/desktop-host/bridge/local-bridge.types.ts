@@ -12,7 +12,7 @@ export interface LocalAccountingBridge {
   };
   databaseLifecycle: {
     exportExpenses(input: ExpenseExport): Promise<ExpenseResult>;
-    createPersonal(input: import('../../shared/personal').PersonalBook): Promise<boolean>;
+    createBook(input: import('../../shared/book-templates').NewBookInput): Promise<boolean>;
     getLocations(): Promise<{
       currentDatabasePath: string;
       recentDatabases?: { path: string; name: string }[];
