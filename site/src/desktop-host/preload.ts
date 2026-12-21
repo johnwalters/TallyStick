@@ -32,6 +32,7 @@ const bridge: LocalAccountingBridge = {
     close: () => ipcRenderer.invoke('sqlite:close'),
   },
   databaseLifecycle: {
+    createPersonal: input => ipcRenderer.invoke('database-lifecycle:create-personal', input),
     getLocations: () => ipcRenderer.invoke('database-lifecycle:get-locations'),
     chooseBackupDirectory: () => ipcRenderer.invoke('database-lifecycle:choose-backup-directory'),
     cancelArchive: () => ipcRenderer.send('archive:cancel'),

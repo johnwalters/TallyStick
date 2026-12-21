@@ -10,6 +10,7 @@ export interface LocalAccountingBridge {
     close(): Promise<void>;
   };
   databaseLifecycle: {
+    createPersonal(input: import('../../shared/personal').PersonalBook): Promise<boolean>;
     getLocations(): Promise<{
       currentDatabasePath: string;
       recentDatabases?: { path: string; name: string }[];

@@ -953,3 +953,31 @@ test('schema 9 shared receipts become independent on upgrade and archive restore
   await manager.restoreArchive(backup.path,manifest,restored);
   await check(restored);
 });
+
+test('personal books are empty and independent and creation is exclusive', async t => {
+  const {manager,root,backupDirectory,activePath} = await fixture();
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const {personalTemplate} = await import('../shared/personal');
+  const input = {name:'Personal Expenses',year:2026,categories: personalTemplate.groups.flatMap(group=>group.categories)};
+  const first = path.join(root,'one.sqlite');
+  await assert.rejects(manager.createPersonal(path.join(backupDirectory,'bad.sqlite'),input));
+  assert.equal((await manager.locations()).currentDatabasePath,activePath);
+  const identities = new Set();
+  for (const file of [first,path.join(root,'two.sqlite')]) {
+    await manager.createPersonal(file,input);
+    const {bytes} = await manager.startup();
+    const db = new (await sql()).Database(bytes!);
+    identities.add(databaseAttachments(db).storageId);
+    identities.add(db.exec('SELECT id FROM company')[0].values[0][0]);
+    assert.equal(db.exec('SELECT count(*) FROM chart_account')[0].values[0][0],15);
+    assert.equal(db.exec('SELECT name FROM financial_account')[0].values[0][0],input.name);
+    assert.equal(db.exec('SELECT * FROM transaction_record').length,0);
+    assert.equal((await manager.locations()).backupDirectory,undefined);
+    db.close();
+  }
+  assert.equal(identities.size,4);
+  const before = await readFile(first);
+  await assert.rejects(manager.createPersonal(first,input));
+  assert.deepEqual(await readFile(first),before);
+  assert.equal((await manager.locations()).currentDatabasePath,path.join(root,'two.sqlite'));
+});

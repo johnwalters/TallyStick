@@ -445,6 +445,21 @@ async function exclusive<T>(work: () => Promise<T>): Promise<T> {
   try { return await work(); } finally { changingBooks = false; }
 }
 
+ipcMain.handle('database-lifecycle:create-personal', (event, input: import('../shared/personal').PersonalBook) => exclusive(async () => {
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw Error('Open the main window.');
+  const manager = requireDatabaseLifecycle();
+  const current = (await manager.locations()).currentDatabasePath;
+  const choice = await dialog.showSaveDialog(mainWindow, { title: 'Choose an unused SQLite filename',
+    defaultPath: path.join(path.dirname(current), 'Personal Expenses.sqlite'), filters: [{name:'SQLite',extensions:['sqlite']}] });
+  if (choice.canceled || !choice.filePath) return false;
+  const answer = await dialog.showMessageBox(mainWindow, { message: 'Create and open “'+input.name+'”?',
+    detail: ['Current book',current,'','New book',choice.filePath,'','TallyStick will restart. Your current book stays in place.'].join('\n'),
+    buttons: ['Cancel','Create and open'], defaultId: 1, cancelId: 0 });
+  if (answer.response !== 1) return false;
+  await manager.createPersonal(choice.filePath,input);
+  scheduleRestart();
+  return true;
+}));
 ipcMain.handle('database-lifecycle:select', (_event, recent?: string) => exclusive(async () => {
   const result = await chooseBook(requireDatabaseLifecycle(), dialog, recent);
   if (result) scheduleRestart();

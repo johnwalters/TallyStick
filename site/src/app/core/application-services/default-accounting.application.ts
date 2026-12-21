@@ -223,6 +223,8 @@ export class DefaultAccountingApplication implements AccountingApplication {
     this.seed();
   }
 
+  createPersonal(input: import('../../../shared/personal').PersonalBook) { return this.databaseLifecycle.createPersonal(input); }
+
   getCompany() {
     return structuredClone(this.repository.company);
   }
@@ -2564,6 +2566,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
   }
 
   private seed(): void {
+    if (this.repository.audit.some(event => event.operation === 'CREATE_FROM_TEMPLATE' && event.entityId === this.repository.company.id)) return;
     const ownerDrawExists = [...this.repository.chartAccounts.values()].some(account => account.accountType === 'EQUITY' && account.detailType === 'Owner draw' && !account.archived);
     const advertisingMarketingExists = [...this.repository.chartAccounts.values()].some(account => account.accountType === 'EXPENSE' && account.detailType === 'Advertising' && account.name.trim().toLowerCase() === 'advertising and marketing' && !account.archived);
     const interestPaidExists = [...this.repository.chartAccounts.values()].some(account => account.accountType === 'EXPENSE' && account.detailType === 'Interest paid' && account.name.trim().toLowerCase() === 'interest paid' && !account.parentId && !account.archived);

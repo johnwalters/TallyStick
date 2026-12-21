@@ -2,6 +2,7 @@ import { InjectionToken } from '@angular/core';
 import { DatabaseFileOperationResult, DatabaseLocations } from '../application-interface/accounting.application';
 
 interface DatabaseLifecycleBridge {
+  createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
   getLocations(): Promise<Omit<DatabaseLocations, 'desktopAvailable'>>;
   chooseBackupDirectory(): Promise<Omit<DatabaseLocations, 'desktopAvailable'> | undefined>;
   cancelArchive(): void;
@@ -13,6 +14,7 @@ interface DatabaseLifecycleBridge {
 }
 
 export interface DatabaseLifecycleGateway {
+  createPersonal(input: import('../../../shared/personal').PersonalBook): Promise<boolean>;
   getLocations(): Promise<DatabaseLocations>;
   chooseBackupDirectory(): Promise<DatabaseLocations | undefined>;
   cancelArchive(): void;
@@ -24,6 +26,7 @@ export interface DatabaseLifecycleGateway {
 }
 
 export class DesktopDatabaseLifecycleGateway implements DatabaseLifecycleGateway {
+  createPersonal(input: import('../../../shared/personal').PersonalBook) { return this.requireBridge().createPersonal(input); }
   async getLocations(): Promise<DatabaseLocations> {
     const bridge = this.bridge();
     if (!bridge) return { currentDatabasePath: '', desktopAvailable: false };

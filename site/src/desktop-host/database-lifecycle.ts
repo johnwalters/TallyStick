@@ -1,3 +1,5 @@
+import { PersonalBook } from '../shared/personal';
+import { personalDatabase } from '../app/core/sqlite-gateway/personal-book';
 import { SCHEMA_10_VERSION, validateSchema10Database } from '../app/core/sqlite-gateway/schema-v10-migration';
 import { migrateDatabase } from '../app/core/sqlite-gateway/migrate-database';
 import { randomUUID } from 'node:crypto';
@@ -83,6 +85,16 @@ export class DatabaseLifecycleManager {
       await this.activate(this.stagedSnapshot(bytes), folder, settings, !destination, progress, this.legacyPaths(bytes));
       return { operation: 'RESTORE' as const, path: target, safetyBackupPath: safety?.path, restartRequired: true, completedAtUtc: this.now().toISOString() };
     }, progress);
+  }
+
+  async createPersonal(destination: string, input: PersonalBook) {
+    const settings = await this.readSettings();
+    const target = await this.newTarget(destination, settings);
+    const image = personalDatabase(this.sql, input);
+    this.validateDatabase(image);
+    settings.databases[target] = { displayName: input.name.trim() };
+    settings.currentDatabasePath = target;
+    await this.activate(image, path.dirname(target), settings, false);
   }
 
   private async newTarget(destination: string, settings: DatabaseLocationSettings) {

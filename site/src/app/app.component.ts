@@ -1,4 +1,5 @@
 import { folderRequired, ImportAttachmentError, ImportDocument, importIssue } from '../shared/attachments';
+import { NewBook } from './features/expenses/new-book';
 import { AttachmentHover } from './features/attachments/attachment-hover';
 import { DocumentPanel } from './features/attachments/document-panel';
 import { Component, ElementRef, Inject, ViewChild } from '@angular/core';
@@ -133,7 +134,7 @@ const TRANSACTION_VIEW_STORAGE_KEY = 'accounting.transaction-view.v1';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
+  imports: [NewBook, AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
 })
@@ -170,6 +171,7 @@ export class AppComponent {
   transactionMonth = '';
   dateFilterError = '';
   search = '';
+  newBook = false;
   statusMessage = 'Ready';
   statusTone: 'NEUTRAL' | 'SUCCESS' | 'ERROR' = 'SUCCESS';
   chartImportIssues: readonly ChartAccountImportIssue[] = [];
