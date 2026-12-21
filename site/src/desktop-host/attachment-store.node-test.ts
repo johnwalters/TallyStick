@@ -164,3 +164,25 @@ test('import approval precedes access, rollback cleans all files and retry share
   assert.equal(batch.items[2].document.provider,'file');
   await host.finish(host.session,batch.operationId);
 });
+
+test('preview scales phone photos, preserves small images and rejects unsafe dimensions', async () => {
+  const { checkDimensions } = await import('./receipt-viewer');
+  const jpeg = Buffer.from('ffd8ffe00004abcdffc00011080000000003012200021101031101', 'hex');
+  for (const [width, height] of [[5712, 4284], [6048, 8064], [8064, 6048]]) {
+    jpeg.writeUInt16BE(height, 13);
+    jpeg.writeUInt16BE(width, 15);
+    const resized = checkDimensions(jpeg, 'image/jpeg')!;
+    assert.ok(resized > 3000 && resized < width);
+    assert.ok(resized * resized * height / width <= 16_000_000);
+  }
+  const png = Buffer.alloc(24);
+  png.writeUInt32BE(1200, 16);
+  png.writeUInt32BE(800, 20);
+  assert.equal(checkDimensions(png, 'image/png'), undefined);
+  png.writeUInt32BE(17000, 16);
+  assert.throws(() => checkDimensions(png, 'image/png'), /Open externally/);
+  png.writeUInt32BE(8000, 16);
+  png.writeUInt32BE(8000, 20);
+  assert.throws(() => checkDimensions(png, 'image/png'), /50 megapixels/);
+  assert.throws(() => checkDimensions(Buffer.alloc(0), 'image/jpeg'), /Cannot read/);
+});

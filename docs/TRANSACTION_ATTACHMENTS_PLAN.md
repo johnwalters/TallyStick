@@ -20,7 +20,7 @@ A single mortgage statement can support twelve payments. Attach it to the select
 | Web | HTTPS link by default. Contact the site only after an explicit user action. |
 | Preview | PDFs, JPEGs and PNGs in the app. Open XLSX and other permitted office files in the default application on request. Show unsupported formats clearly. |
 | Accounting | Adding, changing or removing evidence never changes amounts, dates, posting state, splits, transfer matches, tax treatment or report totals. |
-| Protection | Keep **Back Up Now** as SQLite only. Add **Create Complete Archive** and one **Restore from Backup** picker. External collection starts off. |
+| Protection | **Back Up Now** and safety backups always include the database and managed files in a verified .tallybackup. External files remain links. |
 | Limits | Initially 50 MiB per file, 10 GiB uncompressed per archive, 10,000 entries. Enforce streaming limits and show a specific remedy. Revisit with large-book tests. |
 
 ## Transaction experience
@@ -31,7 +31,7 @@ A single mortgage statement can support twelve payments. Attach it to the select
 - Provide **Add files**, **Paste link**, **Preview**, **Open externally**, **Reveal in Finder**, **Relink**, **Replace**, **Save a copy with this book** and **Remove from transaction** where applicable. Relinking one row leaves other rows unchanged unless the user explicitly selects them.
 - Show PDF pages with zoom and navigation, image fit and zoom, and document switching. Restore focus on close. Clicking or dragging onto the backdrop must not discard work. Confirm discarding unsaved edits.
 - Say “The receipt is on a drive that’s unavailable. Reconnect the drive or choose Relink.” Distinguish missing files, denied access, changed content, invalid format, offline URLs and unsupported preview. Keep the transaction usable.
-- Show **Managed · included in complete archives**, **Linked · original required** or **Web · internet required**. A removed link never deletes a user’s original. Show how many transactions still use a shared document.
+- Show **Managed · included in backups**, **Linked · original required** or **Web · internet required**. A removed link never deletes a user’s original. Show how many transactions still use a shared document.
 
 ## Import contract
 
@@ -70,17 +70,15 @@ The implemented AttachmentProvider resolves an approved source in the host. Mana
 
 | Database workspace action | What the user gets |
 | --- | --- |
-| Back Up Now | Existing verified .sqlite snapshot with attachment metadata. No document bytes. State this beside the button. |
-| Create Complete Archive | A standard ZIP with a .tallybackup extension containing a verified database snapshot, all referenced managed files and a versioned manifest. |
-| Collect external attachments | Optional archive-only copies of approved local links and downloadable HTTPS documents. Show counts, sizes and unresolved items before saving. |
-| Restore from Backup | Inspect either format, preview book identity, date, counts and missing dependencies, then restore safely. |
+| Back Up Now | Save a verified .tallybackup containing the database, managed files, filename index and manifest. |
+| Restore from Backup | Inspect a .tallybackup or a legacy SQLite backup through schema 8, confirm replacement and restore safely. |
 
-Show separate latest verified SQLite backup and complete archive for each book. A newer SQLite backup must not imply the documents are protected. Warn when managed files exist and no complete archive has been made. Keep the current backup folder preference per book.
+Show one latest verified backup and keep the backup folder preference per book.
 
 ### Archive creation
 
 1. Reserve a consistent snapshot from the host’s authoritative SQLite image and pin its referenced immutable files against cleanup. Serialize against migration, relocation, restore and book switching. Show progress and allow cancellation before activation.
-2. With collection enabled, copy external content into staging only after user approval. Make the archive snapshot refer to the new managed copies, preserving provenance without changing live links. If a requested item fails, offer retry, cancel or explicitly retain the link and record the exception. Never label a partially collected archive self-contained.
+2. Preserve external references as links. Do not read or download their targets during backup.
 3. Write a temporary archive beside the chosen destination. Include **tallystick.sqlite**, **manifest.json** and **Attachments/**. Record archive format version, real app version and build, database schema, book identity, UTC timestamp, counts, external coverage and each payload’s relative path, byte length and SHA-256. Include linked-only records in coverage counts. Keep the existing portable JSON bundle a separate format.
 4. Reopen independently, check SQLite integrity, foreign keys and domain invariants. Compare database references, file inventory, lengths and hashes. Missing or changed managed files block verification. Show exactly which transactions need repair. Publish with a unique timestamped name only after verification. Never replace a prior verified copy on failure.
 5. State that the initial ZIP is unencrypted and contains sensitive records. Hashes detect damage but do not establish who created the archive. Document manual extraction and provide a filename index mapping stored IDs to original names. Verify the index as a payload.
@@ -88,10 +86,10 @@ Show separate latest verified SQLite backup and complete archive for each book. 
 ### Restore and book lifecycle
 
 - Inspect untrusted archives in a private staging folder. Reject absolute or escaping paths, symlinks, duplicate or case-colliding entries, unexpected files, unsupported versions, oversized expansions and invalid manifests. Never open external links during verification.
-- Verify the snapshot before any supported migration. Migrate only a staged copy, then reopen and compare financial totals, row counts, attachment associations and hashes. Default to restoration into a new folder. Never alter the selected backup.
-- Before replacing an active book, require a verified safety archive if managed documents exist. Otherwise use the existing verified SQLite safety backup. If protection fails, offer restore as a separate book. Preserve the original and its files.
+- Verify the snapshot before any supported migration. Migrate only a staged copy, then reopen and compare financial totals, row counts, attachment associations and hashes. Restore an open book in place after a single Restore or Cancel prompt. Reserve new-file recovery for startup when the book cannot be opened. Never alter the selected backup.
+- Before replacing an active book, require a verified .tallybackup even when no documents exist. Stop before replacement if verification fails.
 - Stage and validate the database and managed directory together. Activate by switching the book configuration only after success. Journal the transition so interruption restores the prior selection or completes a verified activation. Keep settings and backup histories isolated by book.
-- SQLite-only restore must check managed IDs and hashes against available storage. Explain missing files and offer a complete archive, locate folder or explicit metadata-only recovery into a separate book with unresolved links. Never silently substitute another book’s documents or initialize an empty database.
+- Standalone SQLite recovery is limited to pre-attachment books through schema 8. Migrate a copy with empty attachment tables.
 - Move Database copies and verifies managed files with the database, retaining the old book for recovery. Keep existing protections against Chromium-managed paths. Switching books releases preview resources and never changes external targets. Missing original links remain relinkable.
 
 ## Implementation checklist
@@ -140,7 +138,7 @@ The storage injection token remains unprovided in production. No attachment oper
 
 ## ATT-03 verification
 
-Database now separates plain snapshots and verified ZIP archives. A synthetic rental restored to a fresh directory after deleting the original folders, including an approved linked PDF. Verified relocation, safety archives, failed saves, canceled backup, corrupted data and private migration from schema 8. The desktop suite passed 34 tests. The browser rerun passed 359 tests and 77 production fixtures. Electron smoke created and restored an archive. No live user data was used.
+The original ATT-03 build separated plain snapshots and verified ZIP archives. The unified Back Up Now workflow above supersedes that design. A synthetic rental restored to a fresh directory after deleting the original folders, including an approved linked PDF. Verified relocation, safety archives, failed saves, canceled backup, corrupted data and private migration from schema 8. The desktop suite passed 34 tests. The browser rerun passed 359 tests and 77 production fixtures. Electron smoke created and restored an archive. No live user data was used.
 
 ## ATT-04 verification
 

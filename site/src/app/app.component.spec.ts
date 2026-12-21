@@ -1103,27 +1103,22 @@ describe('AppComponent', () => {
       currentDatabasePath: '/books/tallystick.sqlite',
       recentDatabases: [{ name: 'Ramona', path: '/ramona/tallystick.sqlite' }],
       backupDirectory: '/backups',
-      latestVerifiedArchivePath: undefined as string | undefined,
       latestVerifiedBackupPath: undefined as string | undefined,
       latestVerifiedBackupAtUtc: undefined as string | undefined,
     };
     const selectDatabase = jasmine.createSpy('selectDatabase').and.resolveTo(undefined);
     const backupNow = jasmine.createSpy('backupNow').and.callFake(async () => {
-      locations = { ...locations, latestVerifiedBackupPath: '/backups/tallystick-2026-08-11-170405.sqlite', latestVerifiedBackupAtUtc: '2026-08-11T17:04:05.000Z' };
+      locations = { ...locations, latestVerifiedBackupPath: '/backups/tallystick-2026-08-11-170405.tallybackup', latestVerifiedBackupAtUtc: '2026-08-11T17:04:05.000Z' };
       return { operation: 'BACKUP' as const, path: locations.latestVerifiedBackupPath, completedAtUtc: locations.latestVerifiedBackupAtUtc, restartRequired: false };
     });
     const restoreDatabaseBackup = jasmine.createSpy('restoreDatabaseBackup').and.resolveTo({
       operation: 'RESTORE' as const, path: '/books/tallystick.sqlite', completedAtUtc: '2026-08-11T17:05:00.000Z',
-      safetyBackupPath: '/backups/tallystick-2026-08-11-170500-pre-restore.sqlite', restartRequired: true,
+      safetyBackupPath: '/backups/tallystick-2026-08-11-170500-pre-restore.tallybackup', restartRequired: true,
     });
     (globalThis as { localAccounting?: unknown }).localAccounting = {
       databaseLifecycle: {
         getLocations: async () => locations,
         chooseBackupDirectory: async () => locations,
-        createArchive: async () => {
-          locations.latestVerifiedArchivePath = '/backups/archive.tallybackup';
-          return { operation: 'ARCHIVE', linkedOnly: 1, path: locations.latestVerifiedArchivePath, restartRequired: false };
-        },
         backupNow, selectDatabase,
         relocateCurrentDatabase: async () => undefined,
         restoreDatabaseBackup,
@@ -1139,6 +1134,7 @@ describe('AppComponent', () => {
     expect(workspace.textContent).toContain('/books/tallystick.sqlite');
     expect(workspace.textContent).toContain('/backups');
     const actionLabels = Array.from(workspace.querySelectorAll('button')).map(button => button.textContent?.trim());
+    expect(workspace.textContent).toContain('Restore replaces the current database.');
     expect(actionLabels).toEqual(jasmine.arrayContaining(['Move database', 'Choose folder', 'Back Up Now', 'Restore from backup']));
 
     const button = (label: string) => Array.from(workspace.querySelectorAll('button')).find(item => item.textContent?.trim() === label)!;
@@ -1155,15 +1151,12 @@ describe('AppComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(backupNow).toHaveBeenCalled();
-    expect(workspace.textContent).toContain('tallystick-2026-08-11-170405.sqlite');
-    expect(fixture.componentInstance.statusMessage).toContain('Verified database backup created');
-    button('Create Complete Archive').click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(workspace.textContent).toContain('archive.tallybackup');
-    expect(workspace.textContent).toContain('tallystick-2026-08-11-170405.sqlite');
-    expect(fixture.componentInstance.statusMessage).toContain('External links still needed');
-
+    expect(workspace.textContent).toContain('tallystick-2026-08-11-170405.tallybackup');
+    expect(fixture.componentInstance.statusMessage).toContain('Verified backup created');
+    expect(actionLabels).not.toContain('Create Complete Archive');
+    expect(workspace.querySelectorAll('.latest-backup').length).toBe(1);
+    expect(workspace.textContent).toContain('all documents stored with it');
+    expect(workspace.textContent).not.toContain('SQLite copies');
     (Array.from(workspace.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Restore from backup') as HTMLButtonElement).click();
     await fixture.whenStable();
     expect(restoreDatabaseBackup).toHaveBeenCalled();

@@ -28,21 +28,28 @@ export function checkDimensions(data: Buffer, type: string) {
       i += 2 + data.readUInt16BE(i+2);
     }
   }
-  if (!width || !height || width * height > 16000000 || Math.max(width,height) > 16384) throw new Error('Choose a valid JPEG or PNG up to 16 megapixels.');
+  if (!width || !height) throw new Error('Cannot read the image dimensions. Try Open externally.');
+  // Admit full-resolution phone photos but bound both the input and the preview bitmap.
+  const pixels = width * height;
+  if (pixels > 50_000_000 || Math.max(width, height) > 16384) {
+    throw new Error(`This image is ${width} × ${height} pixels. Preview supports up to 50 megapixels and 16,384 pixels per side. Choose Open externally to view the original.`);
+  }
+  const scale = Math.min(1, Math.sqrt(16_000_000 / pixels), 8192 / Math.max(width, height));
+  return scale < 1 ? Math.max(1, Math.floor(width * scale)) : undefined;
 }
 
 export async function display(file: string, info: Awaited<ReturnType<typeof inspectFile>>, parent: BrowserWindow) {
   if (info.extension === 'xlsx') throw new Error('Choose Open externally for spreadsheets.');
   const bytes = await fs.readFile(file);
   if (digest(bytes) !== info.sha256) throw new Error('The document changed. Select it again.');
-  checkDimensions(bytes, info.mediaType);
+  const resizeWidth = checkDimensions(bytes, info.mediaType);
   closeReceipt();
   const win = viewer = new BrowserWindow({ parent, width: 940, height: 850, webPreferences: {
     sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'receipt-preload.js'),
   } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
-  win.webContents.ipc.once('receipt:ready', event => event.sender.send('receipt', { bytes, mediaType: info.mediaType }));
+  win.webContents.ipc.once('receipt:ready', event => event.sender.send('receipt', { bytes, mediaType: info.mediaType, resizeWidth }));
   win.once('closed', () => { if (viewer === win) viewer = undefined; });
   await win.loadFile(join(__dirname, '..', 'tallystick', 'browser', 'viewer', 'index.html'));
   return win;

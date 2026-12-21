@@ -16,9 +16,6 @@ import { SCHEMA_8_VERSION, validateSchema8Database } from '../app/core/sqlite-ga
 export const DEFAULT_BACKUP_TIME_ZONE = 'UTC';
 
 interface BookSettings {
-  latestVerifiedArchivePath?: string;
-  latestVerifiedArchiveAtUtc?: string;
-  archiveLinkedOnly?: number;
   displayName?: string;
   originalPath?: string;
   backupDirectory?: string;
@@ -67,36 +64,6 @@ export class DatabaseLifecycleManager {
     return this.schemaVersion(bytes) === 9 ? this.archives.read(bytes, (_, graph) => graph) : undefined;
   }
 
-  coverage(bytes: Uint8Array) {
-    const graph = this.graph(bytes);
-    const linked = new Set(graph?.links.map(l => l.documentId));
-    const external = graph?.documents.filter(d => linked.has(d.id) && d.provider !== 'managed') ?? [];
-    return { managedFiles: graph?.contents.length ?? 0, external: external.length,
-      size: (graph?.contents.reduce((n, c) => n + c.byteCount, 0) ?? 0) + external.reduce((n, d) => n + (d.byteCount ?? 0), 0) };
-  }
-
-  async createArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
-    const settings = await this.readSettings();
-    const book = settings.databases[settings.currentDatabasePath];
-    if (!book.backupDirectory) throw new Error('Choose a backup folder before creating an archive.');
-    const folder = await this.checkBackupFolder(book.backupDirectory, Object.keys(settings.databases));
-    await fs.mkdir(folder, { recursive: true });
-    const now = this.now();
-    const name = 'tallystick-' + this.backupStamp(now, book.backupTimeZone || this.defaultBackupTimeZone) + '-' + randomUUID() + '.tallybackup';
-    const target = path.join(folder, name);
-    const manifest = await this.archives.create(bytes, path.dirname(settings.currentDatabasePath), target, now, options);
-    const completedAtUtc = this.now().toISOString();
-    book.latestVerifiedArchivePath = target;
-    book.latestVerifiedArchiveAtUtc = completedAtUtc;
-    book.archiveLinkedOnly = manifest.external.linkedOnly;
-    await this.writeSettings(settings);
-    return { operation: 'ARCHIVE' as const, path: target, completedAtUtc, restartRequired: false, linkedOnly: manifest.external.linkedOnly };
-  }
-
-  private async safety(bytes: Uint8Array, reason: 'PRE_RESTORE' | 'PRE_RELOCATE') {
-    return this.graph(bytes)?.contents.length ? this.createArchive(bytes) : this.backup(bytes, reason);
-  }
-
   async inspectArchive(source: string, progress: Progress = {}) {
     return this.archives.inspect(source, async ({ name, manifest }) => ({ name, manifest }), progress);
   }
@@ -107,12 +74,12 @@ export class DatabaseLifecycleManager {
       const before = await this.readSettings();
       if (!destination && !current) throw new Error('Choose a new database file.');
       const target = destination ? await this.newTarget(destination, before) : before.currentDatabasePath;
-      const safety = destination ? undefined : await this.safety(current!, 'PRE_RESTORE');
+      const safety = destination ? undefined : await this.backup(current!, 'PRE_RESTORE');
       const settings = await this.readSettings();
       if (destination) settings.databases[target] = { displayName: name };
       else settings.databases[target].displayName = name;
       settings.currentDatabasePath = target;
-      await this.activate(bytes, folder, settings, !destination, false, progress);
+      await this.activate(this.stagedSnapshot(bytes), folder, settings, !destination, progress);
       return { operation: 'RESTORE' as const, path: target, safetyBackupPath: safety?.path, restartRequired: true, completedAtUtc: this.now().toISOString() };
     }, progress);
   }
@@ -147,7 +114,7 @@ export class DatabaseLifecycleManager {
   }
 
   private async activate(bytes: Uint8Array, source: string, next: DatabaseLocationSettings, replace: boolean,
-    metadataOnly = false, progress: Progress = {}) {
+    progress: Progress = {}) {
     const target = next.currentDatabasePath;
     const graph = this.graph(bytes);
     if (!graph?.contents.length) {
@@ -174,11 +141,9 @@ export class DatabaseLifecycleManager {
     if (await fs.realpath(attachments) !== attachments) throw new Error('Choose a folder without an Attachments alias.');
     const stage = await fs.mkdtemp(path.join(attachments, '.restore-'));
     try {
-      if (!metadataOnly) {
-        await copyManaged(graph, await fs.realpath(source), stage, progress);
-        await fs.rename(path.join(stage, 'Attachments', graph.storageId), path.join(attachments, storage));
-        await copyManaged(result, base, undefined, progress);
-      }
+      await copyManaged(graph, await fs.realpath(source), stage, progress);
+      await fs.rename(path.join(stage, 'Attachments', graph.storageId), path.join(attachments, storage));
+      await copyManaged(result, base, undefined, progress);
       progress.signal?.throwIfAborted();
       const prior = await this.readSettings();
       prior.activation = { target, digest: digest(image), replace };
@@ -236,6 +201,7 @@ export class DatabaseLifecycleManager {
     const target = await this.canonical(path.resolve(file));
     await this.checkFolder(target);
     await this.checkFolder(path.resolve(file));
+    if (/\.tallybackup$/i.test(target)) throw new Error('This is a backup. Use Restore from backup to recover it.');
     if (!/\.sqlite$/i.test(target)) throw new Error('Choose a TallyStick .sqlite file.');
     for (const book of Object.values(settings.databases)) {
       if (book.backupDirectory) this.ensureOutsideBackupDirectory(target, await this.knownPath(book.backupDirectory));
@@ -267,6 +233,12 @@ export class DatabaseLifecycleManager {
     return this.locations();
   }
 
+  private requireLegacyBackup(bytes: Uint8Array) {
+    if (this.schemaVersion(bytes) > SCHEMA_8_VERSION) {
+      throw new Error('This SQLite file is too new for legacy restore. Choose a .tallybackup file. To open a live book, use Select database.');
+    }
+  }
+
   async inspect(file: string, backup = false) {
     const settings = await this.readSettings();
     const target = backup ? await fs.realpath(file) : await this.livePath(file, settings);
@@ -277,6 +249,7 @@ export class DatabaseLifecycleManager {
     const bytes = await fs.readFile(target);
     try { this.validateDatabase(bytes); }
     catch (error) { throw new Error('This file could not be verified. Choose a valid TallyStick database or a verified backup. ' + (error as Error).message); }
+    if (backup) this.requireLegacyBackup(bytes);
     const db = new this.sql.Database(new Uint8Array(bytes));
     try {
       const query = this.schemaVersion(bytes) >= 6 ? 'SELECT display_name FROM company_profile' : 'SELECT name FROM company';
@@ -327,19 +300,17 @@ export class DatabaseLifecycleManager {
     return { operation: 'SELECT' as const, path: book.target, completedAtUtc: this.now().toISOString(), restartRequired: true };
   }
 
-  async recoverBackup(source: string, destination: string, expected: Uint8Array, folder?: string, metadataOnly = false): Promise<void> {
+  async recoverBackup(source: string, destination: string, expected: Uint8Array): Promise<void> {
     const book = await this.inspect(source, true);
     if (!book.bytes.equals(expected)) throw new Error('The backup changed. Choose it again.');
     const settings = await this.readSettings();
     const target = await this.newTarget(destination, settings);
-    const graph = this.graph(book.bytes);
-    if (graph?.contents.length && !folder && !metadataOnly) throw new Error('Locate the original book folder or choose a complete archive.');
     settings.databases[target] = { displayName: book.name };
     settings.currentDatabasePath = target;
-    await this.activate(this.stagedSnapshot(book.bytes), folder ?? path.dirname(source), settings, false, metadataOnly);
+    await this.activate(this.stagedSnapshot(book.bytes), path.dirname(source), settings, false);
   }
 
-  async backup(databaseBytes: Uint8Array, reason: 'MANUAL' | 'PRE_MIGRATION' | 'PRE_RELOCATE' | 'PRE_RESTORE' = 'MANUAL'): Promise<DatabaseFileOperationResult> {
+  async backup(databaseBytes: Uint8Array, reason: 'MANUAL' | 'PRE_MIGRATION' | 'PRE_RELOCATE' | 'PRE_RESTORE' = 'MANUAL', options: ArchiveOptions = {}): Promise<DatabaseFileOperationResult> {
     const settings = await this.readSettings();
     // Schema-6 migration happens before the renderer can display settings, so
     // it must never depend on a user-selected backup directory. Keep this
@@ -352,7 +323,7 @@ export class DatabaseLifecycleManager {
     await this.checkBackupFolder(backupDirectory, Object.keys(settings.databases));
     await fs.mkdir(backupDirectory, { recursive: true });
     const targetPath = await this.availableBackupPath(backupDirectory, reason, book.backupTimeZone || this.defaultBackupTimeZone);
-    await this.writeVerifiedDatabase(targetPath, databaseBytes);
+    await this.archives.create(databaseBytes, path.dirname(settings.currentDatabasePath), targetPath, this.now(), options);
     const completedAtUtc = this.now().toISOString();
     book.latestVerifiedBackupPath = targetPath;
     book.latestVerifiedBackupAtUtc = completedAtUtc;
@@ -369,7 +340,7 @@ export class DatabaseLifecycleManager {
     if (resolvedTarget === path.resolve(locations.currentDatabasePath)) throw new Error('The selected location is already the current database.');
     await fs.lstat(resolvedTarget).then(() => { throw new Error('A file already exists here. Use Select database to open it or choose a new location.'); },
       error => { if (error.code !== 'ENOENT') throw error; });
-    const safety = await this.safety(databaseBytes, 'PRE_RELOCATE');
+    const safety = await this.backup(databaseBytes, 'PRE_RELOCATE');
     const settings = await this.readSettings();
     settings.databases[resolvedTarget] = { ...settings.databases[locations.currentDatabasePath], originalPath: locations.currentDatabasePath };
     delete settings.databases[locations.currentDatabasePath];
@@ -392,12 +363,10 @@ export class DatabaseLifecycleManager {
     const sourceBytes = new Uint8Array(await fs.readFile(sourcePath));
     if (expected && !Buffer.from(sourceBytes).equals(expected)) throw new Error('The backup changed. Select it again.');
     this.validateDatabase(sourceBytes);
-    const graph = this.graph(sourceBytes);
-    if (graph?.contents.length && graph.storageId !== this.graph(currentDatabaseBytes)?.storageId) {
-      throw new Error('This snapshot needs a different document folder. Restore it separately or choose a complete archive.');
-    }
-    const safety = await this.safety(currentDatabaseBytes, 'PRE_RESTORE');
-    await this.activate(this.stagedSnapshot(sourceBytes), path.dirname(locations.currentDatabasePath), await this.readSettings(), true);
+    this.requireLegacyBackup(sourceBytes);
+    const image = this.stagedSnapshot(sourceBytes);
+    const safety = await this.backup(currentDatabaseBytes, 'PRE_RESTORE');
+    await this.activate(image, path.dirname(locations.currentDatabasePath), await this.readSettings(), true);
     return {
       operation: 'RESTORE', path: locations.currentDatabasePath, completedAtUtc: this.now().toISOString(),
       safetyBackupPath: safety.path, restartRequired: true,
@@ -485,7 +454,7 @@ export class DatabaseLifecycleManager {
     const suffix = reason === 'MANUAL' ? '' : reason === 'PRE_MIGRATION' ? '-pre-migration' : reason === 'PRE_RELOCATE' ? '-pre-relocate' : '-pre-restore';
     for (let counter = 0; counter < 1000; counter += 1) {
       const collision = counter ? `-${counter + 1}` : '';
-      const candidate = path.join(directory, `tallystick-${stamp}${suffix}${collision}.sqlite`);
+      const candidate = path.join(directory, `tallystick-${stamp}${suffix}${collision}.tallybackup`);
       try { await fs.access(candidate); } catch { return candidate; }
     }
     throw new Error('Unable to create a unique backup file name.');
@@ -524,14 +493,25 @@ export class DatabaseLifecycleManager {
     }
     const parsed = JSON.parse(content);
     if (parsed.version === 1) {
-      const { currentDatabasePath, backupDirectory, latestVerifiedBackupPath, latestVerifiedBackupAtUtc, backupTimeZone } = parsed;
+      const { currentDatabasePath, backupDirectory, backupTimeZone } = parsed;
       if (currentDatabasePath !== undefined && !path.isAbsolute(currentDatabasePath)) throw new Error('Invalid database path.');
-      return this.initialSettings(currentDatabasePath || this.defaultDatabasePath, {
-        backupDirectory, latestVerifiedBackupPath, latestVerifiedBackupAtUtc, backupTimeZone,
-      });
+      return this.initialSettings(currentDatabasePath || this.defaultDatabasePath, { backupDirectory, backupTimeZone });
     }
     if (parsed.version !== 2 || !path.isAbsolute(parsed.currentDatabasePath) || !parsed.databases?.[parsed.currentDatabasePath]) {
       throw new Error('Invalid database settings. Your books have not been changed.');
+    }
+    // Promote the last verified complete backup independently for each book.
+    // An old standalone SQLite snapshot cannot establish document coverage.
+    for (const book of Object.values(parsed.databases) as Array<BookSettings & {
+      latestVerifiedArchivePath?: string; latestVerifiedArchiveAtUtc?: string; archiveLinkedOnly?: number;
+    }>) {
+      if (!book.latestVerifiedBackupPath?.endsWith('.tallybackup')) {
+        book.latestVerifiedBackupPath = book.latestVerifiedArchivePath;
+        book.latestVerifiedBackupAtUtc = book.latestVerifiedArchiveAtUtc;
+      }
+      delete book.latestVerifiedArchivePath;
+      delete book.latestVerifiedArchiveAtUtc;
+      delete book.archiveLinkedOnly;
     }
     return parsed;
   }

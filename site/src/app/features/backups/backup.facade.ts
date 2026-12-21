@@ -82,10 +82,8 @@ export class BackupFacade {
     finally { unsubscribe(); this.progress.set(''); }
   }
 
-  createArchive() { return this.withProgress(() => this.application.createArchive()); }
-
   async backupNow(): Promise<DatabaseFileOperationResult | undefined> {
-    return this.runOperation(() => this.application.backupDatabaseNow());
+    return this.withProgress(() => this.application.backupDatabaseNow());
   }
 
   async selectDatabase(recent?: string): Promise<DatabaseFileOperationResult | undefined> {

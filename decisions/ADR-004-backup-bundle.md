@@ -6,7 +6,7 @@ Accepted for desktop schema 9. Extends the initial JSON portability decision.
 
 ## Decision
 
-Keep the versioned JSON envelope for portability and plain SQLite snapshots for routine database backup. Both carry document metadata. Create Complete Archive produces a standard unencrypted ZIP with a .tallybackup extension. Format 1 contains tallystick.sqlite, documents.csv, manifest.json and managed payloads beneath Attachments. The manifest records application build, schema, company, storage identity, time, counts, external coverage and payload lengths and SHA-256 hashes. Approved external copies become managed in the snapshot only.
+Keep the versioned JSON envelope for portability. All desktop backups, including safety copies, use a standard unencrypted ZIP with a .tallybackup extension. Format 1 contains tallystick.sqlite, documents.csv, manifest.json and managed payloads beneath Attachments. The manifest records application build, schema, company, storage identity, time, counts, external coverage and payload lengths and SHA-256 hashes. External links remain links. Restore also accepts standalone SQLite backups through schema 8, before attachments were introduced. Live databases remain SQLite.
 
 ## Consequences
 

@@ -2,7 +2,7 @@ import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migrat
 import { ATTACHMENTS_ENABLED } from '../shared/attachment-release';
 import { inspectFile } from './attachment-files';
 import { viewReceipt, closeReceipt, display } from './receipt-viewer';
-import { backupFilters, createWithApproval, restoreWithApproval } from './archive-dialogs';
+import { backupFilters, restoreWithApproval } from './archive-dialogs';
 import type { Progress } from './archive-zip';
 import { AttachmentStore } from './attachment-store';
 import { chooseBook, recoverDatabase } from './book-dialogs';
@@ -98,8 +98,7 @@ async function openDatabase(): Promise<boolean> {
       // Re-read the committed safety copy before the renderer is allowed to
       // run a migration. This keeps the original bytes recoverable even if a
       // later migration or host write fails during startup.
-      const verifiedBackup = new Uint8Array(await fs.readFile(safetyBackup.path));
-      databaseLifecycle.validateDatabase(verifiedBackup);
+      await databaseLifecycle.inspectArchive(safetyBackup.path);
     }
   }
   databaseStore ??= new SqliteHostStore(sql);
@@ -269,7 +268,7 @@ async function runDesktopSmoke(): Promise<void> {
         cashFlowPrintAction,
         dataWorkspace: Boolean(document.querySelector('.data-safety-workspace')),
         databasePath: dataText.includes('tallystick.sqlite'),
-        backupCreated: dataText.includes('Latest verified backup') && dataText.includes('.sqlite'),
+        backupCreated: dataText.includes('Latest verified backup') && dataText.includes('.tallybackup'),
       };
     })()`);
     if ((result as { ready?: boolean })?.ready) break;
@@ -369,12 +368,7 @@ ipcMain.on('sqlite:write-sync', (event, bytes: Uint8Array) => {
   }
 });
 ipcMain.handle('sqlite:close', () => { databaseStore?.close(); databaseStore = undefined; });
-ipcMain.handle('database-lifecycle:get-locations', async () => {
-  const manager = requireDatabaseLifecycle();
-  const locations = await manager.locations();
-  const bytes = databaseStore?.exportBytes();
-  return { ...locations, managedFiles: bytes?.length ? manager.coverage(bytes).managedFiles : 0 };
-});
+ipcMain.handle('database-lifecycle:get-locations', () => requireDatabaseLifecycle().locations());
 let changingBooks = false;
 let documentBusy = false;
 let pendingStore: AttachmentStore | undefined;
@@ -453,7 +447,8 @@ ipcMain.handle('database-lifecycle:choose-backup-directory', () => exclusive(asy
   if (result.canceled || !result.filePaths[0]) return undefined;
   return requireDatabaseLifecycle().setBackupDirectory(result.filePaths[0]);
 }));
-ipcMain.handle('database-lifecycle:backup-now', () => exclusive(() => requireDatabaseLifecycle().backup(requireDatabaseBytes())));
+ipcMain.handle('database-lifecycle:backup-now', () => archiveOperation(progress =>
+  requireDatabaseLifecycle().backup(requireDatabaseBytes(), 'MANUAL', progress)));
 let archiveController: AbortController | undefined;
 async function archiveOperation<T>(work: (progress: Progress) => Promise<T>) {
   return exclusive(async () => {
@@ -464,8 +459,6 @@ async function archiveOperation<T>(work: (progress: Progress) => Promise<T>) {
   });
 }
 ipcMain.on('archive:cancel', () => archiveController?.abort());
-ipcMain.handle('archive:create', () => archiveOperation(progress =>
-  createWithApproval(requireDatabaseLifecycle(), dialog, requireDatabaseBytes(), progress)));
 ipcMain.handle('database-lifecycle:relocate', () => exclusive(async () => {
   const current = await requireDatabaseLifecycle().locations();
   const result = await dialog.showSaveDialog({
@@ -487,7 +480,7 @@ ipcMain.handle('database-lifecycle:restore', () => archiveOperation(async progre
     properties: ['openFile'], filters: backupFilters,
   });
   if (result.canceled || !result.filePaths[0]) return;
-  const operation = await restoreWithApproval(manager, dialog, result.filePaths[0], app.getPath('documents'), requireDatabaseBytes(), progress);
+  const operation = await restoreWithApproval(manager, dialog, result.filePaths[0], requireDatabaseBytes(), progress);
   if (!operation) return;
   databaseStore?.open(await fs.readFile(operation.path), operation.path);
   if (!desktopSmokeMode) scheduleRestart();
@@ -571,7 +564,7 @@ void app.whenReady().then(async () => {
       }
       closeReceipt();
       console.log('Isolated PDF viewer passed.');
-      const archive = await manager.createArchive(requireDatabaseBytes());
+      const archive = await manager.backup(requireDatabaseBytes());
       const preview = await manager.inspectArchive(archive.path);
       if (preview.manifest.counts.managedFiles !== 1) throw new Error('Missing managed receipt.');
       const restored = await manager.restoreArchive(archive.path, preview.manifest, path.join(desktopSmokeUserData, 'Books', 'Smoke.sqlite'));

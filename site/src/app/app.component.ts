@@ -1221,19 +1221,13 @@ export class AppComponent {
   get archiveProgress() { return this.backupFacade.progress(); }
   cancelArchive() { this.backupFacade.cancelArchive(); }
 
-  async createArchive(): Promise<void> {
-    const result = await this.backupFacade.createArchive();
-    if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
-    if (result) {
-      this.statusTone = 'SUCCESS';
-      this.statusMessage = result.linkedOnly ? 'Archive verified. External links still needed: ' + result.linkedOnly : 'Archive verified with all documents included.';
-    }
-  }
-
   async backupDatabaseNow(): Promise<void> {
     const result = await this.backupFacade.backupNow();
     if (this.backupFacade.error()) { this.statusTone = 'ERROR'; this.statusMessage = this.backupFacade.error()!; return; }
-    if (result) this.statusMessage = `Verified database backup created: ${result.path}`;
+    if (result) {
+      this.statusTone = 'SUCCESS';
+      this.statusMessage = 'Verified backup created. ' + result.path;
+    }
   }
 
   async selectDatabase(recent?: string): Promise<void> {

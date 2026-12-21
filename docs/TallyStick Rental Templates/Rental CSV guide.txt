@@ -34,7 +34,7 @@ For Receipts/Water.pdf, choose the folder containing Receipts in the preview.
 Check the resolved paths before allowing access. Use Relink to correct a file,
 Skip attachment to import the transaction alone, or keep an unverified link
 and relink later. Clear upload discards the preview. To protect receipts use
-Database > Create Complete Archive. Back Up Now saves only the references.
+Database > Back Up Now. Managed receipts are included. Links need their originals.
 Keep private access tokens out of links. Category still controls posting.
 
 A matching Category takes priority over rules. A blank cell lets TallyStick

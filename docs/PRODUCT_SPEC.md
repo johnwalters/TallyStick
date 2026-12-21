@@ -217,9 +217,9 @@ Rule spreadsheet exchange is the supported ongoing maintenance workflow. Exporte
 | --- | --- |
 | `getDatabaseLocations` | Return the configured live SQLite path, backup folder, latest verified backup path/time, and whether the desktop filesystem bridge is available. |
 | `chooseBackupDirectory` | Select and persist a local backup folder without exposing Electron or filesystem types to the UI. |
-| `createDatabaseBackup` | Snapshot the host-owned current SQLite image to a timestamped plain `.sqlite` file and verify the written copy. |
+| `createDatabaseBackup` | Verify and publish a timestamped `.tallybackup` with the current database and managed attachments. |
 | `relocateCurrentDatabase` | Choose a new live `.sqlite` path, create a verified safety backup, atomically copy current data, persist the setting, and restart. |
-| `restoreDatabaseBackup` | Choose a `.sqlite` backup, validate it separately, create a verified safety backup, atomically activate a copy at the live path, and restart. The selected backup remains unchanged. |
+| `restoreDatabaseBackup` | Validate a backup, verify a safety backup, restore a copy at the live path, and restart. Preserve the selected backup. |
 | `createBackup` | Package portable company data and generate an integrity manifest for the existing archive/export contract. |
 | `verifyBackup` | Validate database integrity, schema, manifest, attachments, and hashes without altering active data. |
 | `validateRestore` | Validate a candidate in a separate location and return discrepancies. |
@@ -670,27 +670,19 @@ The Schedule C-ready report starts from the same P/L result and then applies the
 
 ### 15.1 Backup contents
 
-A normal operational backup is a plain SQLite file named `tallystick-YYYY-MM-DD-HHMMSS.sqlite`. It contains every record currently stored in the company database, including accounts, transactions, splits, rules, mappings represented in database state, tax settings, and audit history. It is intentionally readable by standard SQLite tools.
+Manual and automatic safety backups always use the same timestamped `.tallybackup` format, including books without attachments. Each book tracks one latest verified backup.
 
 Transactions support shared, ordered document references in every state. The desktop editor defaults to managed local copies. CSV and Excel use optional Attachment, numbered Attachment columns and AttachmentMode (linked by default, managed on request). A user must approve file reads. Missing documents allow relink, skip or explicit retention as unverified links. Pending rows and approved metadata commit together. Report detail provides read-only access. Document changes leave accounting calculations unchanged.
 
-**Create Complete Archive** produces a version 1 ZIP with extension `.tallybackup`. It includes:
+**Back Up Now** produces a version 1 ZIP with extension `.tallybackup`. It includes:
 
 - SQLite company database.
-- Managed attachments, SHA-256 hashes and a verified documents.csv filename index. External references remain links unless the user approves archive-only collection.
-- Import mappings and source provenance stored outside the database, if any.
+- Managed attachments, SHA-256 hashes and a verified documents.csv filename index. External references remain links.
 - Bundle metadata, schema version, application version, creation timestamp, and integrity manifest.
 
 ### 15.2 Verification
 
-A plain SQLite backup is marked successful only after:
-
-- The current host-owned database image passes SQLite integrity and foreign-key checks.
-- The bytes are written to a temporary file in the configured backup folder and reopened independently.
-- The copied file passes SQLite integrity and foreign-key checks and contains the supported schema and company record.
-- The temporary file is atomically renamed to its timestamped final name.
-
-An attachment-inclusive archive is marked verified only after:
+Publish a backup only after independently verifying the staged file.
 
 - SQLite integrity check succeeds.
 - Manifest and attachment hashes match.
@@ -701,7 +693,7 @@ Attempted and verified backup timestamps are stored separately.
 
 ### 15.3 Restore
 
-Inspect the selected SQLite snapshot or complete archive before activation. Default to a new book with separate storage. For replacement, confirm and verify a safety archive when managed files exist, otherwise a safety SQLite backup. Validate staged content and journal managed activation. Keep the source intact. Offer separate metadata-only recovery when files are unavailable. Never silently substitute an empty book.
+Accept verified .tallybackup files and pre-attachment SQLite backups through schema 8. Reject standalone schema 9 or later snapshots. Migrate only a staged copy of a legacy book, starting with empty attachments. For an open book, show the current path, backup details and replacement warning with Restore and Cancel. After confirmation, verify a safety backup before replacement. Stop on failure. Restore at the current path and restart. Only startup recovery for an unavailable book offers a new file. Validate staged content and journal managed activation. Keep the source intact. Never silently substitute an empty book.
 
 ### 15.4 Database locations and relocation
 

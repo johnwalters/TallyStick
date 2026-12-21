@@ -9,7 +9,7 @@
     @if (!readOnly) {
       <section>
         <label><input type="checkbox" [(ngModel)]="managed"> Save a copy with this book</label>
-        <p>{{ managed ? 'Managed files are included in complete archives.' : 'Link to original. Keep the original in its current location.' }}</p>
+        <p>{{ managed ? 'Managed files are included in backups.' : 'Link to original. Keep the original in its current location.' }}</p>
         <button class="primary" (click)="save('attach')">Add files</button>
         <label>{{ webTarget ? 'Relink website' : 'Paste link' }}<input type="url" [(ngModel)]="url" placeholder="https://…" (keydown.enter)="url.trim() && save('web', webTarget)"></label>
         <button [disabled]="!url.trim()" (click)="save('web', webTarget)">{{ webTarget ? 'Replace link' : 'Add link' }}</button>
@@ -20,7 +20,7 @@
       @for (entry of documents; track entry.document.id) {
         <article>
           <strong>{{ entry.document.originalName }}</strong>
-          <p>{{ entry.document.provider === 'managed' ? 'Managed · included in complete archives' : entry.document.provider === 'web' ? 'Web · internet required' : 'Linked · original required' }}</p>
+          <p>{{ entry.document.provider === 'managed' ? 'Managed · included in backups' : entry.document.provider === 'web' ? 'Web · internet required' : 'Linked · original required' }}</p>
           @if (entry.document.provider === 'file') { <p>{{ entry.document.filePath }}</p> }
           @if (entry.document.provider === 'web') { <p>{{ entry.document.url }}</p> }
           <p>@if (entry.size !== undefined) { {{ entry.size }} bytes · } Used by {{ entry.shared }} {{ entry.shared === 1 ? 'transaction' : 'transactions' }}</p>

@@ -1,4 +1,4 @@
-import { backupFilters, restoreWithApproval } from './archive-dialogs';
+import { backupFilters, recoverWithApproval } from './archive-dialogs';
 import type { MessageBoxOptions, OpenDialogOptions, SaveDialogOptions } from 'electron';
 import * as path from 'node:path';
 import { DatabaseLifecycleManager } from './database-lifecycle';
@@ -54,11 +54,11 @@ export async function recoverDatabase(manager: DatabaseLifecycleManager, failure
         continue;
       }
       const source = (await dialog.showOpenDialog({
-        title: 'Choose a TallyStick backup', defaultPath: current.latestVerifiedArchivePath ?? current.latestVerifiedBackupPath ?? current.backupDirectory,
+        title: 'Choose a TallyStick backup', defaultPath: current.latestVerifiedBackupPath ?? current.backupDirectory,
         properties: ['openFile'], filters: backupFilters,
       })).filePaths[0];
       if (!source) continue;
-      if (await restoreWithApproval(manager, dialog, source, documents)) return true;
+      if (await recoverWithApproval(manager, dialog, source, documents)) return true;
     } catch (error) {
       dialog.showErrorBox('Choose another file or location', (error as Error).message);
     }

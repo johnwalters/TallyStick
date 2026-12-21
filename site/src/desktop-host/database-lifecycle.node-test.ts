@@ -1,3 +1,5 @@
+import { BookArchive } from './book-archive';
+import { recoverWithApproval, restoreWithApproval } from './archive-dialogs';
 import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { digest } from './archive-zip';
 import { managedPath } from '../shared/attachments';
@@ -132,6 +134,11 @@ async function companyId(bytes: Uint8Array): Promise<string> {
   return value;
 }
 
+async function backupImage(file: string) {
+  assert.match(file, /\.tallybackup$/);
+  return new BookArchive(await sql(), () => {}).inspect(file, async result => result.bytes);
+}
+
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'accounting-database-lifecycle-'));
   const activePath = path.join(root, 'active', 'tallystick.sqlite');
@@ -147,8 +154,8 @@ test('creates and records a timestamped verified SQLite backup from live bytes',
   try {
     const bytes = await databaseBytes('live-company');
     const result = await setup.manager.backup(bytes);
-    assert.match(path.basename(result.path), /^tallystick-2026-08-11-170405\.sqlite$/);
-    assert.equal(await companyId(new Uint8Array(await readFile(result.path))), 'live-company');
+    assert.match(path.basename(result.path), /^tallystick-2026-08-11-170405\.tallybackup$/);
+    assert.equal(await companyId(new Uint8Array(await backupImage(result.path))), 'live-company');
     const locations = await setup.manager.locations();
     assert.equal(locations.latestVerifiedBackupPath, result.path);
     assert.equal(locations.latestVerifiedBackupAtUtc, '2026-08-11T17:04:05.000Z');
@@ -164,7 +171,7 @@ test('uses the configured UTC default for backup filenames and audit timestamps'
       () => new Date('2026-01-15T18:04:05.000Z'),
     );
     const result = await manager.backup(await databaseBytes('winter-company'));
-    assert.match(path.basename(result.path), /^tallystick-2026-01-15-180405\.sqlite$/);
+    assert.match(path.basename(result.path), /^tallystick-2026-01-15-180405\.tallybackup$/);
     assert.equal(result.completedAtUtc, '2026-01-15T18:04:05.000Z');
   } finally { await rm(setup.root, { recursive: true, force: true }); }
 });
@@ -177,8 +184,8 @@ test('creates a host-controlled pre-migration backup when no backup folder is co
     const manager = new DatabaseLifecycleManager(await sql(), settingsPath, activePath, () => new Date('2026-08-11T17:04:05.000Z'));
     const source = await databaseBytes('schema-six-unconfigured', 6);
     const result = await manager.backup(source, 'PRE_MIGRATION');
-    assert.match(result.path, /profile\/migration-backups\/tallystick-2026-08-11-170405-pre-migration\.sqlite$/);
-    assert.equal(await companyId(new Uint8Array(await readFile(result.path))), 'schema-six-unconfigured');
+    assert.match(result.path, /profile\/migration-backups\/tallystick-2026-08-11-170405-pre-migration\.tallybackup$/);
+    assert.equal(await companyId(new Uint8Array(await backupImage(result.path))), 'schema-six-unconfigured');
     assert.equal((await manager.locations()).backupDirectory, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -241,7 +248,7 @@ test('relocates current bytes only after a verified safety backup and persists t
     assert.ok(result.safetyBackupPath);
     assert.equal(await companyId(new Uint8Array(await readFile(target))), 'relocated-company');
     assert.equal((await setup.manager.locations()).currentDatabasePath, target);
-    assert.equal(await companyId(new Uint8Array(await readFile(result.safetyBackupPath!))), 'relocated-company');
+    assert.equal(await companyId(new Uint8Array(await backupImage(result.safetyBackupPath!))), 'relocated-company');
     const reopenedManager = new DatabaseLifecycleManager(await sql(), setup.settingsPath, setup.activePath);
     assert.equal((await reopenedManager.locations()).currentDatabasePath, target);
   } finally { await rm(setup.root, { recursive: true, force: true }); }
@@ -251,7 +258,7 @@ test('restores a validated copy, preserves the selected backup, and safety-backs
   const setup = await fixture();
   try {
     const current = await databaseBytes('current-company');
-    const restored = await databaseBytes('restored-company');
+    const restored = await databaseBytes('restored-company', 8);
     await mkdir(path.dirname(setup.activePath), { recursive: true });
     await writeFile(setup.activePath, current);
     const selectedBackup = path.join(setup.backupDirectory, 'selected.sqlite');
@@ -262,7 +269,7 @@ test('restores a validated copy, preserves the selected backup, and safety-backs
 
     assert.equal(await companyId(new Uint8Array(await readFile(setup.activePath))), 'restored-company');
     assert.deepEqual(await readFile(selectedBackup), selectedBefore);
-    assert.equal(await companyId(new Uint8Array(await readFile(result.safetyBackupPath!))), 'current-company');
+    assert.equal(await companyId(new Uint8Array(await backupImage(result.safetyBackupPath!))), 'current-company');
     assert.equal((await setup.manager.locations()).currentDatabasePath, setup.activePath);
   } finally { await rm(setup.root, { recursive: true, force: true }); }
 });
@@ -463,7 +470,7 @@ test('migrates version 1, switches in place and keeps recent names and backup hi
     const backup = await reopened.backup(second);
     await assert.rejects(reopened.inspect(backup.path), /backup/);
     await chooseBook(reopened, dialogs([0], []).ui, activePath);
-    assert.equal((await manager.locations()).latestVerifiedBackupPath, previous);
+    assert.equal((await manager.locations()).latestVerifiedBackupPath, undefined);
     assert.equal((await manager.locations()).backupDirectory, backupDirectory);
     await manager.select(other, second);
     assert.equal((await manager.locations()).latestVerifiedBackupPath, backup.path);
@@ -525,8 +532,9 @@ for (const mode of ['original', 'backup']) {
       assert.equal(await recoverDatabase(manager, error, cancel.ui, activePath, root), false);
       assert.ok(cancel.messages[0].includes(missing));
       assert.equal(await recoverDatabase(manager, error, dialogs([0], []).ui, activePath, root), true);
-      await assert.rejects(manager.recoverBackup(backup, activePath, bytes), /EEXIST/);
-      await assert.rejects(manager.recoverBackup(backup, path.join(path.dirname(settingsPath), 'databases', 'bad.sqlite'), bytes), /Books or Documents/);
+      const {manifest} = await manager.inspectArchive(backup);
+      await assert.rejects(manager.restoreArchive(backup, manifest, activePath), /EEXIST/);
+      await assert.rejects(manager.restoreArchive(backup, manifest, path.join(path.dirname(settingsPath), 'databases', 'bad.sqlite')), /Books or Documents/);
       assert.deepEqual(await readFile(settingsPath), before);
       await assert.rejects(readdir(path.dirname(missing)), /ENOENT/);
       const destination = path.join(root, 'recovered.sqlite');
@@ -535,7 +543,7 @@ for (const mode of ['original', 'backup']) {
       const restarted = await new DatabaseLifecycleManager(await sql(), settingsPath, activePath).startup();
       assert.equal(restarted.file, mode === 'original' ? activePath : destination);
       assert.deepEqual(restarted.bytes, bytes);
-      assert.deepEqual(await readFile(backup), bytes);
+      assert.deepEqual(await backupImage(backup), bytes);
       assert.deepEqual(await readFile(activePath), bytes);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
@@ -546,7 +554,7 @@ test('preserves verified schema 8 bytes before migration and rejects broken sche
   try {
     const original = await databaseBytes('legacy-eight', 8);
     const backup = await setup.manager.backup(original, 'PRE_MIGRATION');
-    assert.deepEqual(new Uint8Array(await readFile(backup.path)), original);
+    assert.deepEqual(new Uint8Array(await backupImage(backup.path)), original);
     const db = new (await sql()).Database(original);
     applySchema9Migration(db);
     setup.manager.validateDatabase(db.export());
@@ -554,7 +562,7 @@ test('preserves verified schema 8 bytes before migration and rejects broken sche
     await assert.rejects(setup.manager.backup(db.export()), /attachment/);
     db.run('DROP TABLE attachment_document');
     assert.throws(() => setup.manager.validateDatabase(db.export()), /attachment_document/);
-    assert.deepEqual(new Uint8Array(await readFile(backup.path)), original);
+    assert.deepEqual(new Uint8Array(await backupImage(backup.path)), original);
     db.close();
   } finally { await rm(setup.root, { recursive: true, force: true }); }
 });
@@ -639,16 +647,16 @@ async function archiveBook(t: import('node:test').TestContext) {
 
 test('archive collects approved links only, survives missing originals and restores into isolated storage', async t => {
   const { manager, activePath, root, bytes, storage } = await archiveBook(t);
-  const plain = await manager.backup(bytes);
-  const archived = await manager.createArchive(bytes, { approve: async doc => doc.provider === 'file' });
+  const first = await manager.backup(bytes);
+  const archived = await manager.backup(bytes, 'MANUAL', { approve: async doc => doc.provider === 'file' });
   assert.deepEqual(await readFile(activePath), bytes);
   const { manifest } = await manager.inspectArchive(archived.path);
   assert.equal(manifest.external.collected, 1);
   assert.equal(manifest.external.linkedOnly, 1);
   assert.equal(manifest.counts.managedFiles, 2);
   const locations = await manager.locations();
-  assert.equal(locations.latestVerifiedArchivePath, archived.path);
-  assert.equal(locations.latestVerifiedBackupPath, plain.path);
+  assert.notEqual(first.path, archived.path);
+  assert.equal(locations.latestVerifiedBackupPath, archived.path);
   const original = await readFile(archived.path);
   await rm(path.dirname(activePath), { recursive: true });
   await rm(path.join(root, 'bill.pdf'));
@@ -671,7 +679,7 @@ test('archive collects approved links only, survives missing originals and resto
 
 test('archive failures preserve the live book and last verified archive, relocation requires full safety', async t => {
   const { manager, root, file, bytes, activePath, external } = await archiveBook(t);
-  const archive = await manager.createArchive(bytes);
+  const archive = await manager.backup(bytes);
   const info = await manager.inspectArchive(archive.path);
   assert.equal(info.manifest.external.linkedOnly, 2);
   const damaged = await readFile(archive.path);
@@ -682,12 +690,12 @@ test('archive failures preserve the live book and last verified archive, relocat
   await writeFile(corrupt, damaged);
   await assert.rejects(manager.restoreArchive(corrupt, info.manifest, undefined, bytes));
   await rm(external);
-  await assert.rejects(manager.createArchive(bytes, { approve: async () => true }), /Collection stopped/);
-  await assert.rejects(manager.createArchive(bytes, { signal: AbortSignal.abort() }));
+  await assert.rejects(manager.backup(bytes, 'MANUAL', { approve: async () => true }), /Collection stopped/);
+  await assert.rejects(manager.backup(bytes, 'MANUAL', { signal: AbortSignal.abort() }));
   await writeFile(file, '%PDF-1.7 changed');
   const target = path.join(root, 'moved', 'new.sqlite');
   await assert.rejects(manager.relocate(bytes, target), /rent.pdf/);
-  assert.equal((await manager.locations()).latestVerifiedArchivePath, archive.path);
+  assert.equal((await manager.locations()).latestVerifiedBackupPath, archive.path);
   assert.deepEqual(await readFile(activePath), bytes);
   await assert.rejects(readFile(target), /ENOENT/);
   assert.equal(publicAddress('127.0.0.1'), false);
@@ -732,7 +740,7 @@ test('large receipt streams through restore beside another book and survives los
   const image = db.export();
   db.close();
   await writeFile(activePath,image);
-  const archive = await manager.createArchive(image);
+  const archive = await manager.backup(image);
   const {manifest} = await manager.inspectArchive(archive.path);
   const parent = path.dirname(activePath);
   const sibling = path.join(parent,'other.sqlite');
@@ -749,7 +757,7 @@ test('large receipt streams through restore beside another book and survives los
 
 test('interruption at activation and disk full leave prior book selected on restart', async t => {
   const {manager,activePath,bytes,file,root,receipt} = await archiveBook(t);
-  const archive = await manager.createArchive(bytes);
+  const archive = await manager.backup(bytes);
   const {manifest} = await manager.inspectArchive(archive.path);
   const write = t.mock.method(manager as any,'writeVerifiedDatabase',async () => {
     throw Object.assign(new Error('disk full'),{code:'ENOSPC'});
@@ -760,13 +768,13 @@ test('interruption at activation and disk full leave prior book selected on rest
   assert.deepEqual(await readFile(activePath),bytes);
   assert.deepEqual(await readFile(file),receipt);
   await rm(file);
-  await assert.rejects(manager.createArchive(bytes));
-  assert.equal((await manager.locations()).latestVerifiedArchivePath,archive.path);
+  await assert.rejects(manager.backup(bytes));
+  assert.equal((await manager.locations()).latestVerifiedBackupPath,archive.path);
 });
 
 test('rejects truncated, unsafe and incomplete archives before activation', async t => {
   const {manager,activePath,bytes,root} = await archiveBook(t);
-  const archive = await manager.createArchive(bytes);
+  const archive = await manager.backup(bytes);
   const original = await readFile(archive.path);
   const broken = path.join(root,'malformed.tallybackup');
   for (const buffer of [original.subarray(0,-30),Buffer.from(original.toString('latin1').replaceAll('documents.csv','../escape.csv'),'latin1'),
@@ -776,4 +784,116 @@ test('rejects truncated, unsafe and incomplete archives before activation', asyn
     await assert.rejects(manager.inspectArchive(broken));
     assert.deepEqual(await readFile(activePath),bytes);
   }
+});
+
+for (const format of ['sqlite', 'tallybackup']) {
+  test(format + ' restore offers a single in-place confirmation and protects the open book', async t => {
+    const { manager, bytes, activePath, settingsPath } = await archiveBook(t);
+    const source = format === 'sqlite' ? path.join(path.dirname(activePath), 'legacy.sqlite') : (await manager.backup(bytes)).path;
+    if (format === 'sqlite') await writeFile(source, await databaseBytes('legacy', 8));
+    const original = await readFile(source);
+    const db = new (await sql()).Database(bytes);
+    db.run("UPDATE transaction_record SET description='newer payment'");
+    const current = Buffer.from(db.export());
+    db.close();
+    await writeFile(activePath, current);
+    const prior = await readFile(settingsPath);
+    const ui = dialogs([], []).ui;
+    ui.showSaveDialog = async () => assert.fail('Normal restore must never ask for a destination.');
+    let calls = 0;
+    ui.showMessageBox = async options => {
+      assert.deepEqual(options.buttons, ['Restore', 'Cancel']);
+      assert.equal(options.defaultId, 1);
+      assert.equal(options.cancelId, 1);
+      assert.match(options.message, /Replace the current database/);
+      assert.ok(options.detail?.includes(activePath));
+      assert.ok(options.detail?.includes(source));
+      assert.match(options.detail!, /verify a safety backup/);
+      return { response: ++calls === 1 ? 1 : 0 };
+    };
+    assert.equal(await restoreWithApproval(manager, ui, source, current), undefined);
+    assert.deepEqual(await readFile(settingsPath), prior);
+    assert.deepEqual(await readFile(activePath), current);
+    const restored = await restoreWithApproval(manager, ui, source, current);
+    assert.equal(calls, 2);
+    assert.equal(restored?.path, activePath);
+    assert.equal(restored?.restartRequired, true);
+    assert.deepEqual(await readFile(source), original);
+    assert.notEqual(restored?.safetyBackupPath, source);
+    const safety = await manager.inspectArchive(restored!.safetyBackupPath!);
+    assert.equal(safety.manifest.counts.managedFiles, 1);
+    const reopened = new (await sql()).Database((await manager.startup()).bytes);
+    if (format === 'sqlite') {
+      assert.equal(databaseAttachments(reopened).links.length, 0);
+      assert.equal(await companyId(reopened.export()), 'legacy');
+      const next = await manager.backup(reopened.export());
+      assert.equal((await manager.inspectArchive(next.path)).manifest.schemaVersion, 9);
+    } else {
+      assert.equal(reopened.exec('SELECT description FROM transaction_record')[0].values[0][0], 'rent');
+    }
+    reopened.close();
+  });
+}
+
+test('confirmed replacement stops when a managed file prevents a verified safety backup', async t => {
+  const {manager, file, bytes, activePath, settingsPath} = await archiveBook(t);
+  const source = (await manager.backup(bytes)).path;
+  const prior = await readFile(settingsPath);
+  await rm(file);
+  await assert.rejects(restoreWithApproval(manager, dialogs([0], []).ui, source, bytes), /rent.pdf/);
+  assert.deepEqual(await readFile(activePath), bytes);
+  assert.deepEqual(await readFile(settingsPath), prior);
+});
+
+test('rejects standalone schema 9 backups with or without documents but opens live books', async t => {
+  const {manager,activePath,root,settingsPath,bytes} = await archiveBook(t);
+  const prior = await readFile(settingsPath);
+  for (const image of [bytes, await databaseBytes('empty')]) {
+    const file = path.join(root,'standalone.sqlite');
+    await writeFile(file,image);
+    const message = /Choose a \.tallybackup file/;
+    await assert.rejects(restoreWithApproval(manager, dialogs([],[]).ui, file, bytes),message);
+    await assert.rejects(recoverWithApproval(manager, dialogs([],[]).ui, file, root),message);
+    await assert.rejects(manager.restore(bytes,file),message);
+    await assert.rejects(manager.recoverBackup(file,path.join(root,'new.sqlite'),image),message);
+    assert.equal((await manager.inspect(file)).bytes.equals(image),true);
+  }
+  assert.deepEqual(await readFile(settingsPath),prior);
+  assert.deepEqual(await readFile(activePath),bytes);
+});
+
+test('promotes existing complete backup history over a newer standalone snapshot', async t => {
+  const {manager,activePath,root,settingsPath,bytes} = await archiveBook(t);
+  const first = await manager.backup(bytes);
+  const settings = JSON.parse(await readFile(settingsPath,'utf8'));
+  Object.assign(settings.databases[activePath], {
+    latestVerifiedArchivePath:first.path,latestVerifiedArchiveAtUtc:first.completedAtUtc,
+    latestVerifiedBackupPath:path.join(root,'database-only.sqlite'),latestVerifiedBackupAtUtc:'2026-12-31',
+  });
+  await writeFile(settingsPath, JSON.stringify(settings));
+  await manager.startup();
+  const book = JSON.parse(await readFile(settingsPath,'utf8')).databases[activePath];
+  assert.equal(book.latestVerifiedBackupPath,first.path);
+  assert.equal(book.latestVerifiedBackupAtUtc,first.completedAtUtc);
+  assert.equal(book.latestVerifiedArchivePath,undefined);
+});
+
+test('pre-migration backup restores to a current book and the next backup includes its database', async t => {
+  const {manager,root,activePath} = await fixture();
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const legacy = await databaseBytes('old-book',8);
+  const safety = await manager.backup(legacy,'PRE_MIGRATION');
+  const {manifest} = await manager.inspectArchive(safety.path);
+  assert.equal(manifest.schemaVersion,8);
+  const current = await databaseBytes('current');
+  await mkdir(path.dirname(activePath),{recursive:true});
+  await writeFile(activePath,current);
+  const result = await manager.restoreArchive(safety.path,manifest,undefined,current);
+  assert.deepEqual(new Uint8Array(await backupImage(result.safetyBackupPath!)),current);
+  const restored = (await manager.startup()).bytes!;
+  assert.equal(manager.schemaVersion(restored),9);
+  assert.equal(await companyId(restored),'old-book');
+  const next = await manager.backup(restored);
+  assert.deepEqual(await backupImage(next.path),Buffer.from(restored));
+  assert.equal((await manager.inspectArchive(next.path)).manifest.counts.managedFiles,0);
 });

@@ -24,7 +24,7 @@ function summary(db: Database, graph: AttachmentGraph) {
     companyId: String(one('SELECT id FROM company')),
     storageId: graph.storageId,
     schemaVersion: Number(one('SELECT version FROM schema_version')),
-    counts: { transactions: Number(one('SELECT count(*) FROM transaction_record')), documents: graph.documents.length,
+    counts: { transactions: db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='transaction_record'")[0] ? Number(one('SELECT count(*) FROM transaction_record')) : 0, documents: graph.documents.length,
       links: graph.links.length, managedFiles: graph.contents.length },
   };
 }
@@ -59,7 +59,7 @@ export async function copyManaged(graph: AttachmentGraph, source: string, folder
       const docs = graph.documents.filter(d => d.provider === 'managed' && d.contentId === item.id);
       const transactions = graph.links.filter(l => docs.some(d => d.id === l.documentId)).map(l => l.transactionId);
       throw new Error('Missing or changed document “' + (docs[0]?.originalName ?? basename(item.relativePath)) +
-        '”. Recover the original document or choose a complete archive. Affected transactions: ' + (transactions.join(', ') || 'none'));
+        '”. Recover the original document or choose a different backup. Affected transactions: ' + (transactions.join(', ') || 'none'));
     }
   }
 }
@@ -72,7 +72,14 @@ export class BookArchive {
     const db = new this.sql.Database(new Uint8Array(bytes));
     try {
       if (db.exec("SELECT name FROM sqlite_master WHERE type='trigger'")[0]) throw new Error('Unexpected database triggers.');
-      if (db.exec('SELECT version FROM schema_version')[0].values[0][0] !== SCHEMA_9_VERSION) throw new Error('Unsupported archive schema.');
+      // Pre-migration backups preserve the exact legacy image. No document
+      // storage exists until the staged copy is migrated at restore time.
+      if (Number(db.exec('SELECT version FROM schema_version')[0].values[0][0]) < SCHEMA_9_VERSION) {
+        if (db.exec("SELECT name FROM sqlite_master WHERE name IN ('attachment_book','attachment_document','attachment_content','transaction_attachment')")[0]) {
+          throw new Error('Unexpected attachment data in a legacy book.');
+        }
+        return work(db, { storageId: '', contents: [], documents: [], links: [] });
+      }
       return work(db, databaseAttachments(db));
     } finally { db.close(); }
   }
@@ -86,7 +93,7 @@ export class BookArchive {
       const linked = new Set(graph.links.map(l => l.documentId));
       let total = graph.contents.reduce((size, c) => size + c.byteCount, bytes.length);
       if (total > format.maxExpandedBytes || graph.contents.length + 3 > format.maxEntries) throw new Error('Book exceeds archive limits.');
-      await copyManaged(graph, await fs.realpath(source), folder, options);
+      if (graph.contents.length) await copyManaged(graph, await fs.realpath(source), folder, options);
       const db = new this.sql.Database(new Uint8Array(bytes));
       let snapshot: Buffer;
       try {
@@ -145,7 +152,7 @@ export class BookArchive {
       await fs.writeFile(join(folder, format.index), csv);
       const partial = target + '.' + randomUUID() + '.tmp';
       try {
-        options.report?.('Writing archive');
+        options.report?.('Writing backup');
         await pack(folder, partial, manifest, options);
         await this.inspect(partial, async result => {
           if (!isDeepStrictEqual(result.manifest, manifest)) throw new Error('Archive verification failed.');
@@ -168,18 +175,18 @@ export class BookArchive {
     return temporary(async folder => {
       const files = await unpack(file, folder, progress);
       const manifest: ArchiveManifest = JSON.parse(await fs.readFile(join(folder, format.manifest), 'utf8'));
-      if (manifest?.formatVersion !== format.version || manifest.schemaVersion !== SCHEMA_9_VERSION ||
+      if (manifest?.formatVersion !== format.version || !Number.isInteger(manifest.schemaVersion) || manifest.schemaVersion < 1 || manifest.schemaVersion > SCHEMA_9_VERSION ||
           !Number.isSafeInteger(manifest.buildNumber) || manifest.buildNumber < 0 || typeof manifest.applicationVersion !== 'string' ||
           !manifest.applicationVersion || new Date(manifest.createdAtUtc).toISOString() !== manifest.createdAtUtc ||
           !isDeepStrictEqual(manifest.files, files)) throw new Error('Unsupported archive or damaged inventory.');
       const bytes = await fs.readFile(join(folder, format.database));
       const { graph, info, name } = this.read(bytes, (db, graph) => ({ graph, info: summary(db, graph),
-        name: String(db.exec('SELECT display_name FROM company_profile')[0].values[0][0]) }));
+        name: String(db.exec(manifest.schemaVersion >= 6 ? 'SELECT display_name FROM company_profile' : 'SELECT name FROM company')[0].values[0][0]) }));
       const linked = new Set(graph.links.map(l => l.documentId));
       const external = graph.documents.filter(d => linked.has(d.id) && d.provider !== 'managed');
       const coverage = manifest.external;
       const inventory = new Map(files.map(f => [f.relativePath, f]));
-      if (info.companyId !== manifest.companyId || info.storageId !== manifest.storageId ||
+      if (info.schemaVersion !== manifest.schemaVersion || info.companyId !== manifest.companyId || info.storageId !== manifest.storageId ||
           !isDeepStrictEqual(info.counts, manifest.counts) || files.length !== graph.contents.length + 2 ||
           !Array.isArray(coverage?.sources) || !Array.isArray(coverage.unresolvedDocumentIds) ||
           coverage.collected !== coverage.sources.length || coverage.linkedOnly !== external.length ||

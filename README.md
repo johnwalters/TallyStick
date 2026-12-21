@@ -25,7 +25,7 @@ All code created by (ChatGPT) models. Kudos to everybody who put stuff on the we
 - Produces an indirect-method Statement of Cash Flows with explicit cash classifications, Operating/Investing/Financing sections, supplemental noncash disclosures, exact reconciliation and drill-down, and deterministic CSV/XLSX/print/PDF parity.
 - Produces a Schedule C-ready reporting view with disclosed, tax-year-specific adjustments that do not alter the underlying ledger.
 - Exports accounting and report data to CSV and XLSX and supports print-ready output.
-- Creates verified SQLite backups, restores validated backups, and safely relocates the active database.
+- Creates verified backups with managed documents, restores validated backups, and safely relocates the active database.
 - Preserves an audit trail for accounting and administrative changes.
 
 ## Quick start
@@ -128,9 +128,11 @@ CSV and Excel accept optional `Attachment`, `Attachment 2` and `AttachmentMode` 
 
 ### Protect your receipts
 
-**Back Up Now** saves the SQLite database and references only. Use **Database → Create Complete Archive** after adding receipts. Choose **Review external files** to include specific linked files or direct web downloads. Uncollected links still need their originals. Collection changes only the archive copy. Budget space for the database, managed files, collected documents and extra temporary copies. Limits are 50 MiB per document, 512 MiB for the archived database, 10,000 entries and 10 GiB expanded.
+Use **Database → Back Up Now** to save a verified `.tallybackup` containing your book and every managed attachment. Linked files and web addresses are saved as links and still require their originals. Allow extra space for temporary copies. Limits are 50 MiB per document, 512 MiB for the database, 10,000 entries and 10 GiB expanded.
 
-Keep the book’s sibling `Attachments` directory with it. Use **Move database** to relocate the book. Use **Restore from backup → Restore as new** to recover independently. For a SQLite snapshot with missing files, locate the original book folder, choose an archive or explicitly restore metadata only to a separate book.
+Keep the book’s sibling `Attachments` directory with it. Use **Move database** to relocate the book. If TallyStick cannot open your book at startup, **Restore backup → Restore as new** recovers to an unused filename.
+
+Restore accepts `.tallybackup` files and older TallyStick `.sqlite` backups through schema 8. Older books start with no attachments. All subsequent backups use `.tallybackup`. For schema 9 or later, use a `.tallybackup` to restore. To open a live book, use **Select database**.
 
 A `.tallybackup` is an **unencrypted ZIP**. Protect it like the original records. It can include names, paths, URLs and financial history. Hash checks detect damage but cannot authenticate the sender. To inspect a trusted archive manually, duplicate it, rename the copy to `.zip`, extract into a new private folder, and use `documents.csv` to match original names and transactions to stored files. Compare lengths and SHA-256 values with `manifest.json`. Use the app to restore the original archive.
 
@@ -145,7 +147,7 @@ In **Database**, choose **Select database** to open an existing TallyStick `.sql
 Switching books never opens a folder picker. If the book has no backup folder, use **Choose folder** on the Transactions reminder after startup, or select **Later** and set it up under **Database**. **Back Up Now** creates a verified, timestamped copy. On macOS, `~/Library/Application Support/tallystick/database-locations.json` stores the active path, recent books and each book’s backup folder and latest verified backup. Existing settings migrate on startup.
 
 - **Move database** makes a safety backup and copies the active book to an unused location. The original remains available for recovery. Use a folder under `Books/` or Documents. Chromium manages `databases/` inside the app profile and may clear its contents.
-- **Restore from backup** defaults to a new book. Replacing the active book requires confirmation and a verified safety copy. The selected backup stays intact.
+- **Restore from backup** replaces the open book at its current location. Check the current database path and selected backup, then choose **Restore** or **Cancel**. TallyStick verifies a safety backup before replacing anything and restarts after success. The selected backup stays intact.
 - If the active book is unavailable at startup, reconnect the drive and retry, locate the original, recover a verified backup into a new file, or quit. TallyStick will not initialize a blank replacement for a configured book.
 
 ## Completed Balance Sheet milestone

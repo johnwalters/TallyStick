@@ -28,13 +28,17 @@ async function render() {
 controls.forEach(button => button.disabled = button.id !== 'close');
 for (const [id, delta] of [['prev',-1],['next',1]]) element(id).onclick = () => { if (!busy) { page += delta; render(); } };
 for (const [id, factor] of [['smaller',0.8],['larger',1.25],['fit',0]]) element(id).onclick = () => { if (!busy) { zoom = factor ? Math.max(.25, Math.min(4, zoom * factor)) : 1; render(); } };
-window.receiveReceipt(async ({bytes, mediaType}) => {
+window.receiveReceipt(async ({bytes, mediaType, resizeWidth}) => {
   try {
     if (mediaType === 'application/pdf') {
       const library = await import('./pdf.mjs');
       library.GlobalWorkerOptions.workerSrc = './pdf.worker.mjs';
       pdf = await library.getDocument({data: new Uint8Array(bytes), isEvalSupported:false, disableFontFace:true, maxImageSize:16000000, useWorkerFetch:false, enableXfa:false}).promise;
-    } else image = await createImageBitmap(new Blob([bytes], {type: mediaType}));
+    } else {
+      // Let the decoder preserve aspect ratio and apply the photo's orientation.
+      const options = resizeWidth ? { resizeWidth, resizeQuality: 'high' } : {};
+      image = await createImageBitmap(new Blob([bytes], {type: mediaType}), options);
+    }
     await render();
   } catch { failed(); }
 });

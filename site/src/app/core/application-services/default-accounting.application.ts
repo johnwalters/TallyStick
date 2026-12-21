@@ -1824,7 +1824,6 @@ export class DefaultAccountingApplication implements AccountingApplication {
 
   getDatabaseLocations() { return this.databaseLifecycle.getLocations(); }
   chooseBackupDirectory() { return this.databaseLifecycle.chooseBackupDirectory(); }
-  createArchive() { return this.databaseLifecycle.createArchive(); }
   cancelArchive() { this.databaseLifecycle.cancelArchive(); }
   onArchiveProgress(handler: (text: string) => void) { return this.databaseLifecycle.onArchiveProgress(handler); }
   backupDatabaseNow() { return this.databaseLifecycle.backupNow(); }
