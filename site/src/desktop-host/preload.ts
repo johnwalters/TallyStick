@@ -12,6 +12,7 @@ const bridge: LocalAccountingBridge = {
     chooseFiles: () => documents('choose'),
     web: url => documents('web', url),
     copy: id => documents('copy', id),
+    thumbnail: id => documents('thumbnail', id),
     view: (id, action) => documents('view', id, action),
     verify: (session, id) => documents('verify', session, id),
     prepare: (session, token, mode) => documents('prepare', session, token, mode),

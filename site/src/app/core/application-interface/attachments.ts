@@ -26,6 +26,7 @@ export interface AttachmentCommands {
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;
   copy(documentId: string): Promise<string>;
+  thumbnail(documentId: string): Promise<string>;
   view(documentId: string, action: 'preview' | 'open' | 'reveal'): Promise<void>;
   list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument; size?: number }[]>;
   change(context: AttachmentContext, change: AttachmentChange): Promise<DatabaseRevision>;

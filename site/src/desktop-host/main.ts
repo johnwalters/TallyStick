@@ -2,7 +2,7 @@ import { removeDeletedCopies } from './deleted-attachments';
 import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { ATTACHMENTS_ENABLED } from '../shared/attachment-release';
 import { inspectFile } from './attachment-files';
-import { viewReceipt, closeReceipt, display } from './receipt-viewer';
+import { receiptThumbnail, viewReceipt, closeReceipt, display } from './receipt-viewer';
 import { backupFilters, restoreWithApproval } from './archive-dialogs';
 import type { Progress } from './archive-zip';
 import { ImportAttachmentError } from '../shared/attachments';
@@ -381,6 +381,11 @@ ipcMain.handle('documents', async (event, action: string, ...args: string[]) => 
   if (!ATTACHMENTS_ENABLED || !databaseStore || !mainWindow ||
       event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
       changingBooks || restarting || documentBusy) throw new Error('Document service unavailable. Try again.');
+  // A read-only hover must never lock out a click on the document editor.
+  if (action === 'thumbnail' && !pendingStore) {
+    const store = await databaseStore.attachments(AttachmentStore);
+    return receiptThumbnail(store, args[0], mainWindow);
+  }
   documentBusy = true;
   try {
     const host = await databaseStore.attachments(AttachmentStore);
@@ -519,7 +524,8 @@ void app.whenReady().then(async () => {
       if (!databaseStore || !desktopSmokeUserData) throw new Error('Missing isolated smoke book.');
       const host = await databaseStore.attachments(AttachmentStore);
       const file = path.join(await fs.realpath(desktopSmokeUserData), 'synthetic.pdf');
-      await fs.writeFile(file, '%PDF-1.7 synthetic receipt', { flag: 'wx' });
+      const sample = await fs.realpath(path.join(tmpdir(), 'tallystick-cash-flow-preview-smoke.pdf'));
+      await fs.writeFile(file, await fs.readFile(sample), { flag: 'wx' });
       const [choice] = await host.chooseFiles(host.session, async () => [file]);
       const result = await host.prepare(host.session, choice.selectionToken, 'managed');
       const copy = path.join(path.dirname(databaseStore.requirePath()), result.content!.relativePath);
@@ -565,7 +571,32 @@ void app.whenReady().then(async () => {
       }
       console.log('Renderer import, paperclip count and unavailable original passed.');
       const manager = requireDatabaseLifecycle();
-      const sample = await fs.realpath(path.join(tmpdir(), 'tallystick-cash-flow-preview-smoke.pdf'));
+      await mainWindow!.webContents.executeJavaScript('(' + (async () => {
+        const button = document.querySelector<HTMLElement>('[aria-label="Attachments for Smoke receipt"]')!;
+        const wait = () => new Promise(resolve => setTimeout(resolve, 100));
+        button.scrollIntoView({ block: 'center' });
+        await wait();
+        button.dispatchEvent(new MouseEvent('mouseenter'));
+        for (let i = 0; i < 100; i++) {
+          await wait();
+          const image = document.querySelector<HTMLImageElement>('app-attachment-hover img');
+          if (!image?.naturalWidth) continue;
+          const box = image.parentElement!.getBoundingClientRect();
+          const anchor = button.getBoundingClientRect();
+          if (box.left < anchor.right && box.right > anchor.left && box.top < anchor.bottom && box.bottom > anchor.top) {
+            throw new Error('Preview covers its paperclip.');
+          }
+          button.click();
+          await wait();
+          if (document.querySelector('app-attachment-hover aside') || !document.querySelector('app-document-panel dialog[open]')) {
+            throw new Error('Paperclip click did not open management.');
+          }
+          document.querySelector<HTMLButtonElement>('app-document-panel header button')!.click();
+          return;
+        }
+        throw new Error('Hover did not render the managed PDF.');
+      }).toString() + ')()');
+      console.log('Paperclip hover and click passed.');
       const viewer = await display(sample, await inspectFile(sample), mainWindow!);
       for (let i = 0; i < 80; i++) {
         const status = await viewer.webContents.executeJavaScript("document.getElementById('status').textContent");

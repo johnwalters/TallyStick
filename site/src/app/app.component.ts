@@ -1,4 +1,5 @@
 import { folderRequired, ImportAttachmentError, ImportDocument, importIssue } from '../shared/attachments';
+import { AttachmentHover } from './features/attachments/attachment-hover';
 import { DocumentPanel } from './features/attachments/document-panel';
 import { Component, ElementRef, Inject, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -132,7 +133,7 @@ const TRANSACTION_VIEW_STORAGE_KEY = 'accounting.transaction-view.v1';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
+  imports: [AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
 })
@@ -523,6 +524,7 @@ export class AppComponent {
   }
 
   get documents() { return this.accounting.attachments; }
+  @ViewChild(AttachmentHover) hover?: AttachmentHover;
   documentRow?: Transaction;
   documentReport = false;
   documentCounts = new Map<string, number>();
@@ -574,6 +576,7 @@ export class AppComponent {
   }
 
   refresh(): void {
+    this.hover?.hide();
     this.attachmentCheck = undefined;
     this.attachmentCheckError = '';
     this.documentCounts = this.documents?.counts() ?? new Map();
@@ -661,6 +664,7 @@ export class AppComponent {
   }
 
   selectWorkspace(view: WorkspaceView): void {
+    this.hover?.hide();
     this.workspaceView = view;
     this.closeCategoryPicker();
     if (view === 'BALANCE_SHEET') this.loadBalanceSheet();

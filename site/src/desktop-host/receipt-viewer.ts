@@ -8,7 +8,12 @@ import { inspectFile } from './attachment-files';
 import { AttachmentStore } from './attachment-store';
 
 let viewer: BrowserWindow | undefined;
-export function closeReceipt() { viewer?.destroy(); viewer = undefined; }
+let thumbnailWindow: BrowserWindow | undefined;
+export function closeReceipt() {
+  thumbnailWindow?.destroy();
+  viewer?.destroy();
+  viewer = undefined;
+}
 
 export function checkDimensions(data: Buffer, type: string) {
   if (type === 'application/pdf') return;
@@ -38,20 +43,53 @@ export function checkDimensions(data: Buffer, type: string) {
   return scale < 1 ? Math.max(1, Math.floor(width * scale)) : undefined;
 }
 
-export async function display(file: string, info: Awaited<ReturnType<typeof inspectFile>>, parent: BrowserWindow) {
+async function receiptWindow(file: string, info: Awaited<ReturnType<typeof inspectFile>>, parent: BrowserWindow, thumbnail: boolean) {
   if (info.extension === 'xlsx') throw new Error('Choose Open externally for spreadsheets.');
   const bytes = await fs.readFile(file);
   if (digest(bytes) !== info.sha256) throw new Error('The document changed. Select it again.');
   const resizeWidth = checkDimensions(bytes, info.mediaType);
-  closeReceipt();
-  const win = viewer = new BrowserWindow({ parent, width: 940, height: 850, webPreferences: {
+  if (parent.isDestroyed()) throw new Error('Book closed.');
+  if (thumbnail) thumbnailWindow?.destroy();
+  else viewer?.destroy();
+  const win = new BrowserWindow({ parent, show: !thumbnail, width: 940, height: 850, webPreferences: {
     sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(__dirname, 'receipt-preload.js'),
   } });
+  if (thumbnail) thumbnailWindow = win;
+  else viewer = win;
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
-  win.webContents.ipc.once('receipt:ready', event => event.sender.send('receipt', { bytes, mediaType: info.mediaType, resizeWidth }));
-  win.once('closed', () => { if (viewer === win) viewer = undefined; });
-  await win.loadFile(join(__dirname, '..', 'tallystick', 'browser', 'viewer', 'index.html'));
+  win.webContents.ipc.once('receipt:ready', event => event.sender.send('receipt', { bytes, mediaType: info.mediaType, resizeWidth, thumbnail }));
+  win.once('closed', () => {
+    if (viewer === win) viewer = undefined;
+    if (thumbnailWindow === win) thumbnailWindow = undefined;
+  });
+  return win;
+}
+
+const viewerPage = join(__dirname, '..', 'tallystick', 'browser', 'viewer', 'index.html');
+
+export async function receiptThumbnail(store: AttachmentStore, id: string, parent: BrowserWindow) {
+  const { file, info } = await store.resolve(store.session, id);
+  if (!file || !info) throw new Error('Local file required.');
+  const win = await receiptWindow(file, info, parent, true);
+  // Only a bounded raster leaves the isolated viewer. The ledger never parses a PDF.
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const fail = () => reject(new Error('Preview unavailable.'));
+      const timeout = setTimeout(fail, 10000);
+      win.once('closed', () => { clearTimeout(timeout); fail(); });
+      win.webContents.ipc.once('receipt:thumbnail', (_, data) => {
+        if (typeof data === 'string' && data.length < 4000000 && data.startsWith('data:image/jpeg;base64,')) resolve(data);
+        else fail();
+      });
+      void win.loadFile(viewerPage).catch(fail);
+    });
+  } finally { if (!win.isDestroyed()) win.destroy(); }
+}
+
+export async function display(file: string, info: Awaited<ReturnType<typeof inspectFile>>, parent: BrowserWindow) {
+  const win = await receiptWindow(file, info, parent, false);
+  await win.loadFile(viewerPage);
   return win;
 }
 

@@ -15,6 +15,7 @@ export class TransactionAttachments implements AttachmentCommands {
   chooseFiles() { return this.tools().chooseFiles(); }
   web(url: string) { return this.tools().web(url); }
   copy(id: string) { return this.tools().copy(id); }
+  thumbnail(id: string) { return this.tools().thumbnail(id); }
   view(id: string, action: 'preview' | 'open' | 'reveal') { return this.tools().view(id, action); }
 
   counts() {

@@ -243,7 +243,8 @@
                 <td><input type="checkbox" [checked]="selectedTransactionIds.has(transaction.id)" [disabled]="!hasSelectedAccount" (change)="toggleTransaction(transaction.id)" /></td>
                 <td class="date-account-cell"><strong>{{ transaction.postingDate }}</strong><small>{{ accountName(transaction.accountId) }}</small></td>
                 <td class="source-cell"><strong>{{ transaction.description }}</strong><small>{{ transaction.payee || 'Unresolved payee' }}</small>
-                  @if (documents) { <button class="quiet-button" (click)="showDocuments(transaction.id)" [attr.aria-label]="'Attachments for ' + transaction.description"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg> {{ documentCounts.get(transaction.id) || 'Add attachment' }}</button> }</td>
+                  @if (documents) { <button class="quiet-button" (mouseenter)="documentCounts.get(transaction.id) && receiptHover.start($event, documents, transaction.id)"
+                    (mouseleave)="receiptHover.hide()" (click)="receiptHover.hide(); showDocuments(transaction.id)" [attr.aria-label]="'Attachments for ' + transaction.description"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg> {{ documentCounts.get(transaction.id) || 'Add attachment' }}</button> }</td>
                 <td class="category-cell">
                   @if (transaction.state === 'PENDING') {
                     <div class="category-summary">
@@ -924,6 +925,7 @@
 </main>
 </div>
 <router-outlet />
+<app-attachment-hover #receiptHover />
 
 @if (documents && documentRow) {
   <app-document-panel [service]="documents" [row]="documentRow" [readOnly]="documentReport" (closed)="documentRow = undefined" (changed)="refresh()" (edit)="editDocuments($event)" />

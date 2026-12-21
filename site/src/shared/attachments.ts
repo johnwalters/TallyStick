@@ -208,5 +208,6 @@ export interface DocumentTools extends AttachmentStorage {
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;
   copy(documentId: string): Promise<string>;
+  thumbnail(documentId: string): Promise<string>;
   view(documentId: string, action: 'preview' | 'open' | 'reveal'): Promise<void>;
 }

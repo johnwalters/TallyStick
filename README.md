@@ -126,7 +126,7 @@ The preview counts matches and identifies unknown, archived or ambiguous categor
 
 ## Transaction attachments
 
-In the desktop app, select the paperclip beside a transaction. Choose **Add files** to save a managed copy, or clear **Save a copy with this book** to link to the original. Use **Paste link** for an HTTPS address. Each transaction owns its attachments. Adding the same file to two transactions creates two independent managed copies. Linked files still point to their original locations.
+In the desktop app, hover over a paperclip to preview the first local image or PDF (page one). Move away to dismiss it. Click the paperclip to manage attachments. Choose **Add files** to save a managed copy, or clear **Save a copy with this book** to link to the original. Use **Paste link** for an HTTPS address. Each transaction owns its attachments. Adding the same file to two transactions creates two independent managed copies. Linked files still point to their original locations.
 
 Use **Database → Check attachments** to check saved copies and linked files across the entire book. Websites are skipped. Choose **Review attachments** beside a problem to open that transaction's documents.
 
