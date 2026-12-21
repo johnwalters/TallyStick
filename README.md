@@ -109,6 +109,10 @@ not change it.
 
 ## Importing categories
 
+In **Transactions → Upload file**, choose **Download CSV template**. Replace both examples with your own transactions. Use negative amounts for payments and positive amounts for deposits. Leave unused attachment columns blank.
+
+The first row shows two managed files. For `Receipts/Water.pdf`, select the folder containing `Receipts` during preview. Replace `/Users/yourname/Documents/Receipts/Meter.jpg` with a full path on your Mac. The second row shows a linked HTTPS address. Replace the example URL with your own secure link.
+
 CSV and Excel transaction files can include a `Category` column. Use an active Chart of Accounts name or a full path such as `Operating Expenses:Office Expenses`. Matching ignores case. No year prefix or rule is needed.
 
 ```csv
@@ -124,7 +128,7 @@ In the desktop app, select the paperclip beside a transaction. Choose **Add file
 
 Preview PDF, JPEG and PNG receipts in the viewer. Open trusted XLSX files in a spreadsheet app. If a linked file moves, reconnect its drive or use **Relink**. For websites that require sign-in, use **Open in browser**. Never paste passwords or temporary access tokens. Receipts are separate from the transaction amount, category and financial reports.
 
-CSV and Excel accept optional `Attachment`, `Attachment 2` and `AttachmentMode` columns. Local paths default to links. Choose the statement folder for relative paths, check each location and approve access. [Blank rental CSV](docs/TallyStick%20Rental%20Templates/Rental%20transactions%20-%20blank.csv) · [Category and attachment guide](docs/TallyStick%20Rental%20Templates/Rental%20CSV%20guide.txt)
+CSV and Excel accept optional `Attachment`, `Attachment 2` and further numbered columns. TallyStick copies approved local files into the book by default and keeps HTTPS addresses as links. You can choose **Linked file** for a local file during preview. Choose the statement folder for relative paths, check each location and approve access. [Blank rental CSV](docs/TallyStick%20Rental%20Templates/Rental%20transactions%20-%20blank.csv) · [Category and attachment guide](docs/TallyStick%20Rental%20Templates/Rental%20CSV%20guide.txt)
 
 ### Protect your receipts
 

@@ -27,8 +27,8 @@ Category     Recommended. Copy a category name below. This is the Chart of
 
 Attachment   Optional local path or HTTPS address. One document per cell.
 Attachment 2 Optional second document. Add Attachment 3 and so on as needed.
-AttachmentMode  Optional. Use managed to save local copies with the book.
-             Blank or linked keeps the original path. Web addresses stay links.
+Local files are copied into the book by default. HTTPS addresses stay linked.
+Choose Linked file in preview to keep a local file at its original path.
 
 For Receipts/Water.pdf, choose the folder containing Receipts in the preview.
 Check the resolved paths before allowing access. Use Relink to correct a file,
@@ -43,11 +43,11 @@ review. Matching ignores capitalization. No annual rules are required.
 
 EXAMPLE ROWS  /  Fictional amounts for illustration only
 
-Date,Description,Amount,Payee,Memo,Reference,Category,Attachment,Attachment 2,AttachmentMode
-2026-01-05,Monthly rent,1200.00,Tenant,January rent,RENT-001,Rental Income,,,
-2026-01-08,Mortgage interest,-275.50,Lender,Interest portion only,INT-001,Mortgage Interest,Statements/January.pdf,,linked
-2026-01-15,Water bill,-85.25,City Water,"Water, sewer and trash",UTIL-001,Utilities,Receipts/Water.pdf,,managed
-2026-01-20,Repair leaky faucet,-95.00,Local Plumbing,,REP-001,Repairs,Receipts/Faucet.pdf,Photos/Faucet.jpg,managed
+Date,Description,Amount,Payee,Memo,Reference,Category,Attachment,Attachment 2
+2026-01-05,Monthly rent,1200.00,Tenant,January rent,RENT-001,Rental Income,,
+2026-01-08,Mortgage interest,-275.50,Lender,Interest portion only,INT-001,Mortgage Interest,https://example.com/Statements/January.pdf,
+2026-01-15,Water bill,-85.25,City Water,"Water, sewer and trash",UTIL-001,Utilities,Receipts/Water.pdf,
+2026-01-20,Repair leaky faucet,-95.00,Local Plumbing,,REP-001,Repairs,Receipts/Faucet.pdf,Photos/Faucet.jpg
 
 If typing CSV by hand, wrap fields containing commas in double quotes.
 Keep the commas for empty fields, as shown in the repairs example.

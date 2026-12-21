@@ -191,7 +191,7 @@ export class AppComponent {
       if (!path || this.importPreview !== preview) return;
       if (entry) {
         entry.location = path;
-        entry.mode = 'linked';
+        entry.mode = 'managed';
       } else {
         for (const item of this.importDocuments) {
           if (!/^(?:\/|[a-z][\w+.-]*:)/i.test(item.location)) item.location = path.replace(/\/$/, '') + '/' + item.location;
@@ -1676,6 +1676,16 @@ export class AppComponent {
     } catch (error) {
       this.statusMessage = error instanceof Error ? error.message : 'Unable to inspect file.';
     }
+  }
+
+  downloadTransactionTemplate(): void {
+    const year = this.companyProfile.activeTaxYear;
+    const csv = [
+      'Date,Description,Amount,Payee,Memo,Reference,Category,Attachment,Attachment 2',
+      `${year}-01-05,Sample water bill,-85.50,City Water,January service,EX-001,Utilities,Receipts/Water.pdf,/Users/yourname/Documents/Receipts/Meter.jpg`,
+      `${year}-01-10,Sample rent payment,1500.00,Example Tenant,January rent,EX-002,Rental Income,https://example.com/Statements/Rent.pdf,`,
+    ].join('\r\n') + '\r\n';
+    this.downloadFile(csv, 'tallystick-transactions-template.csv', 'text/csv;charset=utf-8');
   }
 
   openTransactionFilePicker(): void {

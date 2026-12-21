@@ -20,7 +20,7 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       const tools = TestBed.inject(ATTACHMENT_STORAGE) as DocumentTools;
       const destinationAccountId = app.listAccounts()[0].id;
       const source = {destinationAccountId, fileName: 'test.csv', kind: 'CSV' as const,
-        content: 'Date,Description,Amount,Attachment,Attachment 2,AttachmentMode,Memo,Reference\n2026-01-01,Bill,-1,"Résumé, 1.pdf",https://example.org,MANAGED,M,R\nbad,Bill,-1,/secret,,,,'};
+        content: 'Date,Description,Amount,Attachment,Attachment 2,Memo,Reference\n2026-01-01,Bill,-1,"Résumé, 1.pdf",https://example.org,M,R\nbad,Bill,-1,/secret,,,'};
       const preview = app.previewImport(source);
       expect(preview.rows[1].documents).toBeUndefined();
       const entries = preview.rows[0].documents!;
@@ -30,7 +30,7 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Date','Description','Amount','Attachment'],['2026-01-01','Bill',-1,'/a b.pdf']]));
       const excel = app.previewImport({...source, kind: 'EXCEL', content: XLSX.write(wb, {type:'array',bookType:'xlsx'})});
-      expect(excel.rows[0].documents).toEqual([{rowNumber:2,location:'/a b.pdf',mode:'linked'}]);
+      expect(excel.rows[0].documents).toEqual([{rowNumber:2,location:'/a b.pdf',mode:'managed'}]);
       app.discardImportPreview(excel.previewToken);
       await expectAsync(app.commitDocumentImport(excel.previewToken, [], () => destinationAccountId)).toBeRejected();
       expect(() => app.commitImport(preview.previewToken)).toThrow();

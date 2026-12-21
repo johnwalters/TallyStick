@@ -75,9 +75,13 @@
     <div>
       <p class="eyebrow">IMPORT</p>
       <h3>Upload file</h3>
-      <p>CSV, Excel, QBO/OFX/QFX, and Amazon files are previewed before anything enters Pending. CSV and Excel can include a Category column.</p>
+      <p>Preview CSV, Excel, QBO/OFX/QFX, and Amazon files before importing to Pending. CSV and Excel can include categories and attachments.</p>
+      <p>In the CSV template, replace both sample rows with your own data. Local files are copied into the book by default. HTTPS addresses stay linked.</p>
     </div>
-    <button type="button" class="file-button" [disabled]="!hasSelectedAccount" (click)="openTransactionFilePicker()">Choose file</button>
+    <div class="import-actions">
+      <button type="button" class="quiet-button" (click)="downloadTransactionTemplate()">Download CSV template</button>
+      <button type="button" class="file-button" [disabled]="!hasSelectedAccount" (click)="openTransactionFilePicker()">Choose file</button>
+    </div>
     <input #transactionFileInput class="transaction-file-input" type="file" accept=".csv,.xls,.xlsx,.qbo,.ofx,.qfx" [disabled]="!hasSelectedAccount" (change)="inspectFile($event)" aria-label="Choose statement or Amazon transaction file" />
   </section>
 
@@ -108,7 +112,6 @@
             <div style="padding-block: .4rem; overflow-wrap: anywhere">
               Row {{entry.rowNumber}} · {{entry.location}}
               <select [disabled]="importBusy" aria-label="Attachment action" [(ngModel)]="entry.mode">
-                @if (entry.mode === 'invalid') { <option value="invalid">Choose a mode</option> }
                 @if (entry.location.toLowerCase().startsWith('https://')) {
                   <option value="linked">Web link</option>
                 } @else {

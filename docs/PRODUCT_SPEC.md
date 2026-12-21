@@ -672,7 +672,7 @@ The Schedule C-ready report starts from the same P/L result and then applies the
 
 Manual and automatic safety backups always use the same timestamped `.tallybackup` format, including books without attachments. Each book tracks one latest verified backup.
 
-Transactions support shared, ordered document references in every state. The desktop editor defaults to managed local copies. CSV and Excel use optional Attachment, numbered Attachment columns and AttachmentMode (linked by default, managed on request). A user must approve file reads. Missing documents allow relink, skip or explicit retention as unverified links. Pending rows and approved metadata commit together. Report detail provides read-only access. Document changes leave accounting calculations unchanged.
+Transactions support shared, ordered document references in every state. The desktop editor defaults to managed local copies. CSV and Excel use optional Attachment and numbered Attachment columns. Each local path defaults to a managed copy with a link override in preview. Each HTTPS URL remains a link. A user must approve file reads. Missing documents allow relink, skip or explicit retention as unverified links. Pending rows and approved metadata commit together. Report detail provides read-only access. Document changes leave accounting calculations unchanged.
 
 **Back Up Now** produces a version 1 ZIP with extension `.tallybackup`. It includes:
 

@@ -6,7 +6,7 @@ A user can open the evidence for a transaction without hunting through folders. 
 
 ## A rental example
 
-Import a Ramona property tax payment with a receipt path. The preview shows the filename, the destination account, and **Linked file**. After import, click the paperclip to view the receipt. Choose **Save a copy with this book** to make it managed. The original stays where it is. Open the same receipt from P&L detail after posting.
+Import a Ramona property tax payment with a receipt path. The preview shows the filename, the destination account, and **Managed copy**. After import, click the paperclip to view the receipt. The original stays where it is. Open the same receipt from P&L detail after posting.
 
 A single mortgage statement can support twelve payments. Attach it to the selected transactions in one operation. Each transaction can also have its own receipts. A complete archive needs only one copy of shared content.
 
@@ -16,7 +16,7 @@ A single mortgage statement can support twelve payments. Attach it to the select
 | --- | --- |
 | Cardinality | Zero or more documents per transaction. One document can support several transactions. No separate attachment per split. |
 | Add from the editor | **Save a copy with this book** selected for local files. Offer **Link to original** alongside it. Remember no global preference across books. |
-| CSV or Excel | Optional **Attachment** column. Local paths default to links to avoid silently copying a directory of documents. Offer a visible per-import switch to copy approved local files. |
+| CSV or Excel | Optional **Attachment** column. Local paths default to managed copies after approval. Allow linking local files instead during preview. |
 | Web | HTTPS link by default. Contact the site only after an explicit user action. |
 | Preview | PDFs, JPEGs and PNGs in the app. Open XLSX and other permitted office files in the default application on request. Show unsupported formats clearly. |
 | Accounting | Adding, changing or removing evidence never changes amounts, dates, posting state, splits, transfer matches, tax treatment or report totals. |
@@ -38,14 +38,14 @@ A single mortgage statement can support twelve payments. Attach it to the select
 Append columns to the existing rental template. Existing files work unchanged. The example is illustrative.
 
 ```csv
-Date,Description,Amount,Payee,Memo,Reference,Category,Attachment,AttachmentMode
-2026-04-06,Property tax,-4452.91,County,,RAM-01,Real Estate Taxes,Receipts/April tax.pdf,managed
-2026-05-14,Insurance,-3430.18,Insurer,,RAM-02,Insurance,/Volumes/Records/Insurance.pdf,linked
-2026-06-15,Internet,-120.00,Provider,,RAM-03,Utilities,https://example.org/invoice/06,
+Date,Description,Amount,Payee,Memo,Reference,Category,Attachment
+2026-04-06,Property tax,-4452.91,County,,RAM-01,Real Estate Taxes,Receipts/April tax.pdf
+2026-05-14,Insurance,-3430.18,Insurer,,RAM-02,Insurance,/Volumes/Records/Insurance.pdf
+2026-06-15,Internet,-120.00,Provider,,RAM-03,Utilities,https://example.org/invoice/06
 ```
 
-1. Accept one location per optional column. For more documents use **Attachment 2**, **Attachment 3**, etc. The optional row-wide **AttachmentMode** applies to local files only. Accept managed or linked, ignoring case. Blank cells have no effect. Preserve quoted commas, Unicode and spaces. Keep Reference and Memo independent.
-2. Resolve relative paths from the selected statement’s parent through the desktop host. The existing import passes only filename and content. Add an opaque selection handle or ask for a base folder when unavailable. Never use the process working directory. Show the resolved target before approval.
+1. Accept one location per optional column. For more documents use **Attachment 2**, **Attachment 3**, etc. Determine each attachment independently. Local files default to managed copies and HTTPS addresses remain links. Blank cells have no effect. Preserve quoted commas, Unicode and spaces. Keep Reference and Memo independent.
+2. Resolve relative paths against the folder chosen in preview. Never use the process working directory. Show the resolved target before approval.
 3. Treat imported paths as untrusted text. Preview syntax and counts first. Require explicit approval for local files or a selected folder before reading, copying or even probing them. Reject escapes via traversal or symlinks. Never execute a path or follow an imported URL automatically.
 4. Show issues by row and filename with **Relink**, **Skip attachment** or **Clear upload**. For an unresolved reference offer an explicit choice to retain a broken link. Never silently drop a document or reject a valid financial row solely because a file is missing. No attachments for skipped or rejected transactions.
 5. Commit approved links and attachments with their Pending rows. A failed managed copy leaves the batch uncommitted until the user retries or explicitly skips it. Clearing or replacing a preview releases handles and staged files. Check destination book and account again at commit.

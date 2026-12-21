@@ -78,6 +78,25 @@ describe('AppComponent', () => {
     expect(fixture.nativeElement.querySelector('#reports-workspace')).toBeNull();
   });
 
+  it('downloads two CSV examples that preview with managed and linked documents', () => {
+    const app = TestBed.inject(ACCOUNTING_APPLICATION);
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const download = spyOn<any>(fixture.componentInstance, 'downloadFile');
+    fixture.nativeElement.querySelector('.import-actions .quiet-button').click();
+    const [content, fileName, type] = download.calls.mostRecent().args as [string, string, string];
+    expect(fileName).toBe('tallystick-transactions-template.csv');
+    expect(content.split('\r\n')[0]).toBe('Date,Description,Amount,Payee,Memo,Reference,Category,Attachment,Attachment 2');
+    expect(type).toBe('text/csv;charset=utf-8');
+    const preview = app.previewImport({ content, fileName, kind: 'CSV', destinationAccountId: app.listAccounts()[0].id });
+    expect(preview.batch.acceptedCount).toBe(2);
+    expect(preview.rows.map(row => row.documents?.map(doc => [doc.location, doc.mode]))).toEqual([
+      [['Receipts/Water.pdf', 'managed'], ['/Users/yourname/Documents/Receipts/Meter.jpg', 'managed']],
+      [['https://example.com/Statements/Rent.pdf', 'linked']],
+    ]);
+    app.discardImportPreview(preview.previewToken);
+  });
+
   it('counts pending transactions across the open book regardless of account or filters', () => {
     const app = TestBed.inject(ACCOUNTING_APPLICATION);
     const [first, second] = app.listAccounts();

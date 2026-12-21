@@ -127,11 +127,9 @@ export class ImportPipelineService {
       status: 'ACCEPTED',
       documents: source.kind === 'CSV' || source.kind === 'EXCEL' ? [...normalized]
         .filter(([key, value]) => /^ATTACHMENT(?: (?:[2-9]|\d{2,}))?$/.test(key) && value)
-        .map(([, location]) => {
-          const mode = normalized.get('ATTACHMENTMODE')?.toLowerCase() || 'linked';
-          return {rowNumber, location, mode: /^https:\/\//i.test(location) ? 'linked' :
-            ['managed','linked'].includes(mode) ? mode : 'invalid'};
-        }) : undefined,
+        .map(([, location]) => ({
+          rowNumber, location, mode: /^https:\/\//i.test(location) ? 'linked' : 'managed',
+        })) : undefined,
       categoryName: source.kind === 'CSV' || source.kind === 'EXCEL' ? normalized.get('CATEGORY') || undefined : undefined,
       transaction: {
         accountId: source.destinationAccountId,

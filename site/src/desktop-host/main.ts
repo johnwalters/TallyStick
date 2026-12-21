@@ -532,9 +532,16 @@ void app.whenReady().then(async () => {
         await wait();
         const input = document.querySelector<HTMLInputElement>('.transaction-file-input')!;
         const transfer = new DataTransfer();
-        transfer.items.add(new File(['Date,Description,Amount,Attachment,AttachmentMode\n2026-02-03,Smoke receipt,-12,"' + location + '",managed\n2026-02-04,Linked receipt,-1,"' + location + '",linked'], 'proof.csv'));
+        transfer.items.add(new File(['Date,Description,Amount,Attachment\n2026-02-03,Smoke receipt,-12,"' + location + '"\n2026-02-04,Linked receipt,-1,"' + location + '"'], 'proof.csv'));
         input.files = transfer.files;
         input.dispatchEvent(new Event('change'));
+        await wait();
+        const actions = document.querySelectorAll<HTMLSelectElement>('select[aria-label="Attachment action"]');
+        if (actions.length !== 2 || !Array.from(actions).every(action => action.value === 'managed')) {
+          throw new Error('Local paths should default to managed copies.');
+        }
+        actions[1].value = 'linked';
+        actions[1].dispatchEvent(new Event('change'));
         await wait();
         button('Commit to Pending')!.click();
         for (let attempt = 0; attempt < 50; attempt++) {
