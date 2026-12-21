@@ -23,6 +23,7 @@ export interface AttachmentCommands {
   context(): AttachmentContext;
   pickImportPath(folder: boolean): Promise<string | undefined>;
   counts(): Map<string, number>;
+  release(tokens: string[]): Promise<void>;
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;
   copy(documentId: string): Promise<string>;

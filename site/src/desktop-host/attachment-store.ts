@@ -147,6 +147,37 @@ export class AttachmentStore implements AttachmentStorage {
     }
   }
 
+  release(tokens: string[]) {
+    for (const token of tokens) this.selections.delete(token);
+  }
+
+  async prepareManual(session: string, tokens: string[]) {
+    this.book(session);
+    if (this.active || new Set(tokens).size !== tokens.length) throw Error('Check the selected receipts.');
+    const operationId = randomUUID();
+    const batch: string[] = [];
+    const items: PreparedAttachment[] = [];
+    try {
+      for (const token of tokens) {
+        const selection = this.selections.get(token);
+        if (!selection) throw Error('Select this receipt again.');
+        // Keep the original grant until the draft is saved or cancelled.
+        const copy = randomUUID();
+        this.selections.set(copy, selection);
+        const item = await this.prepare(session, copy, 'file' in selection ? 'managed' : 'linked');
+        const stage = this.takeStage();
+        if (stage) batch.push(stage);
+        items.push(item);
+      }
+      this.active = {id:operationId,batch};
+      return {operationId,items};
+    } catch (e) {
+      this.active = {id:operationId,batch};
+      await this.finish(session,operationId);
+      throw Error('Attachment ' + (items.length+1) + ' · ' + (e as Error).message + ' Retry or remove this attachment.');
+    }
+  }
+
   async prepareBatch(session: string, entries: ImportDocument[], approve: (paths: string[]) => Promise<boolean>) {
     this.book(session);
     if (this.active) throw new Error('Finish the current document first.');

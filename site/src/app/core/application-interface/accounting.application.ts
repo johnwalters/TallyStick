@@ -163,6 +163,8 @@ export interface AccountingApplication {
   suggestTransaction(id: string): TransactionSuggestion;
   acceptSuggestion(id: string): Transaction;
   listTransactions(query: TransactionQuery): TransactionPage;
+  duplicateManual(entry: import('./manual').ManualEntry): Transaction | undefined;
+  saveManual(entry: import('./manual').ManualEntry, post: boolean, confirmedId?: string): Promise<Transaction>;
   getTransaction(id: string): Transaction | undefined;
   getTransactionDetail(id: string): TransactionDetail;
   updateTransaction(id: string, patch: Partial<Pick<Transaction, 'postingDate' | 'payee' | 'memo' | 'reference' | 'description'>> & { expectedModifiedAtUtc?: string }): Transaction;

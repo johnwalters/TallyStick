@@ -165,6 +165,7 @@
     <div class="register-title">
       <p class="eyebrow">02 · REVIEW</p>
       <h2>Transactions</h2>
+      <button class="primary-button" (click)="manualOpen=true">Add transaction</button>
       <p class="account-context"><span>Account owner</span><strong>{{ transactionAccountOwner }}</strong>@if (selectedAccount) { <small>{{ selectedAccount.name }}</small> }</p>
       <p class="pending-review-count" title="All accounts in this book"><strong>{{ pendingReviewCount }}</strong> {{ pendingReviewCount === 1 ? 'transaction' : 'transactions' }} awaiting review.</p>
     </div>
@@ -926,6 +927,7 @@
 </main>
 </div>
 <router-outlet />
+@if (manualOpen) { <app-manual-entry [source]="selectedAccountId" (closed)="finishEntry($event)" /> }
 @if (newBook) { <app-new-book (closed)="newBook=false" /> }
 <app-attachment-hover #receiptHover />
 

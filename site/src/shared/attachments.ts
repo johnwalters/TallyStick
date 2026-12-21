@@ -204,6 +204,8 @@ export class ImportAttachmentError extends Error {
 
 export interface DocumentTools extends AttachmentStorage {
   pickImportPath(folder: boolean): Promise<string | undefined>;
+  prepareManual(session: string, tokens: string[]): Promise<{operationId:string; items:PreparedAttachment[]}>;
+  release(tokens: string[]): Promise<void>;
   prepareBatch(session: string, entries: ImportDocument[]): Promise<{operationId: string; items: PreparedAttachment[]} | { failedIndex: number; reason: string }>;
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;

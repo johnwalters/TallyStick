@@ -190,3 +190,18 @@ test('preview scales phone photos, preserves small images and rejects unsafe dim
   assert.throws(() => checkDimensions(png, 'image/png'), /50 megapixels/);
   assert.throws(() => checkDimensions(Buffer.alloc(0), 'image/jpeg'), /Cannot read/);
 });
+
+test('manual receipts can retry after a failed copy without publishing partial files', async t => {
+  const {host,receipt,root,base,save} = await fixture(t);
+  const missing = join(base,'offline.pdf');
+  const tokens = (await host.chooseFiles(host.session,async()=>[receipt,missing])).map(f=>f.selectionToken);
+  await assert.rejects(host.prepareManual(host.session,tokens),/Attachment 2/);
+  assert.deepEqual(await readdir(join(root,'.staging')),[]);
+  await writeFile(missing,'%PDF-1.7 recovered');
+  const batch = await host.prepareManual(host.session,tokens);
+  batch.items.forEach(save);
+  await host.finish(host.session,batch.operationId);
+  host.release(tokens);
+  for (const item of batch.items) assert.equal(await host.verify(host.session,item.document.id),'verified');
+  await assert.rejects(host.prepareManual(host.session,tokens));
+});

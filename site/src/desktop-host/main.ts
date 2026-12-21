@@ -430,6 +430,12 @@ ipcMain.handle('documents', async (event, action: string, ...args: string[]) => 
       pendingStore = host;
       return result;
     }
+    if (action === 'release') return host.release(JSON.parse(args[0]));
+    if (action === 'manual') {
+      const result = await host.prepareManual(args[0], JSON.parse(args[1]));
+      pendingStore = host;
+      return result;
+    }
     if (action === 'prepare') {
       const result = await host.prepare(args[0], args[1], args[2] as 'managed' | 'linked');
       pendingStore = host;

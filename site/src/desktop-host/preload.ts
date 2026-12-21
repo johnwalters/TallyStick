@@ -8,6 +8,8 @@ const bridge: LocalAccountingBridge = {
   attachments: {
     session: '',
     pickImportPath: folder => documents(folder ? 'folder' : 'file'),
+    prepareManual: (session,tokens) => documents('manual',session,JSON.stringify(tokens)),
+    release: tokens => documents('release',JSON.stringify(tokens)),
     prepareBatch: (session, entries) => documents('batch', session, JSON.stringify(entries)),
     chooseFiles: () => documents('choose'),
     web: url => documents('web', url),

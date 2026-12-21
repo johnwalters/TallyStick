@@ -1,4 +1,5 @@
 import { folderRequired, ImportAttachmentError, ImportDocument, importIssue } from '../shared/attachments';
+import { ManualEntryDialog } from './features/expenses/manual-entry';
 import { NewBook } from './features/expenses/new-book';
 import { AttachmentHover } from './features/attachments/attachment-hover';
 import { DocumentPanel } from './features/attachments/document-panel';
@@ -134,7 +135,7 @@ const TRANSACTION_VIEW_STORAGE_KEY = 'accounting.transaction-view.v1';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [NewBook, AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
+  imports: [ManualEntryDialog, NewBook, AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
 })
@@ -171,6 +172,18 @@ export class AppComponent {
   transactionMonth = '';
   dateFilterError = '';
   search = '';
+  manualOpen = false;
+  finishEntry(row?: Transaction) {
+    this.manualOpen = false;
+    if (!row) return;
+    this.selectedAccountId = row.accountId;
+    this.clearTransactionFilters();
+    this.selectedTransactionState = row.state === 'POSTED' ? 'POSTED' : 'PENDING';
+    this.startDate = this.endDate = row.postingDate;
+    this.statusMessage = 'Saved “' + row.description + '” to ' + (row.state === 'POSTED' ? 'Posted.' : 'Pending.');
+    this.refresh();
+  }
+
   newBook = false;
   statusMessage = 'Ready';
   statusTone: 'NEUTRAL' | 'SUCCESS' | 'ERROR' = 'SUCCESS';

@@ -1,3 +1,4 @@
+import { ManualEntry, manualAmount, possibleDuplicate } from '../application-interface/manual';
 import { DocumentTools, ImportAttachmentError, ImportDocument, PreparedAttachment, newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { TransactionAttachments } from './transaction-attachments.service';
 import { Injectable, InjectionToken, inject } from '@angular/core';
@@ -983,6 +984,8 @@ export class DefaultAccountingApplication implements AccountingApplication {
 
   suggestTransaction(id: string): TransactionSuggestion {
     const transaction = this.requireTransaction(id);
+    if (transaction.categorizationSource === 'MANUAL' && transaction.splits.length)
+      return { source:'NONE', confidence:0, rationale:'Category selected manually.' };
     const transfer = this.findTransferCandidates(id)[0];
     if (transfer?.confidence >= 0.9) return { source: 'TRANSFER', confidence: transfer.confidence, rationale: transfer.rationale, transferCandidateId: transfer.transaction.id };
     if (transaction.categorizationSource === 'IMPORT') {
@@ -1059,6 +1062,60 @@ export class DefaultAccountingApplication implements AccountingApplication {
       page,
       pageSize,
     };
+  }
+
+  private savingManual = false;
+  duplicateManual(entry: ManualEntry) {
+    return possibleDuplicate(this.repository.transactions.values(), entry);
+  }
+
+  async saveManual(input: ManualEntry, post: boolean, confirmedId?: string): Promise<Transaction> {
+    if (this.savingManual) throw Error('Already saving this transaction.');
+    const entry = structuredClone(input);
+    const repo = this.repository;
+    const tools = this.attachmentStorage as DocumentTools | undefined;
+    const session = tools?.session;
+    const revision = repo.getDatabaseRevision();
+    const amount = money(manualAmount(entry),repo.company.currency);
+    const check = () => {
+      if (session !== tools?.session || repo.company.id !== entry.companyId || revision !== repo.getDatabaseRevision())
+        throw Error('The book changed. Review the entry and try again.');
+      const account = repo.accounts.get(entry.accountId);
+      if (!account || account.archived) throw Error('Select an active source account.');
+      if (post && !entry.category) throw Error('Choose a category or save to Pending.');
+      if (entry.category) this.requireChartAccount(entry.category);
+    };
+    check();
+    if (this.duplicateManual(entry)?.id !== confirmedId) throw Error('Review the possible duplicate before saving.');
+    if (entry.receipts.length && !tools) throw Error('Open the desktop app to attach receipts.');
+    this.savingManual = true;
+    let batch: Awaited<ReturnType<DocumentTools['prepareManual']>> | undefined;
+    try {
+      if (entry.receipts.length) batch = await tools!.prepareManual(session!,entry.receipts);
+      check();
+      if ((batch?.items.length ?? 0) !== entry.receipts.length) throw Error('Not all receipts were saved.');
+      return repo.transaction(() => {
+        const time = nowUtc(), id = newId();
+        const row: Transaction = { id, accountId:entry.accountId, postingDate:entry.date, amount,
+          description:entry.description, rawDescription:entry.description, payee:entry.payee, rawPayee:entry.payee,
+          memo:entry.memo, reference:entry.reference, state:'PENDING', createdAtUtc:time, modifiedAtUtc:time,
+          splits:entry.category ? [{id:newId(),chartAccountId:entry.category,amount}] : [],
+          categorizationSource:entry.category ? 'MANUAL' : 'NONE' };
+        this.validateTransaction(row,post);
+        repo.transactions.set(id,row);
+        this.record('CREATE_MANUAL_TRANSACTION','Transaction',id,undefined,structuredClone(row));
+        batch?.items.forEach(({document,content},displayOrder) => {
+          if (content) repo.attachments.contents.push(content);
+          repo.attachments.documents.push(document);
+          repo.attachments.links.push({transactionId:id,documentId:document.id,displayOrder});
+          this.record('ATTACHMENT_ATTACH','Transaction',id,undefined,{documentId:document.id});
+        });
+        return post ? this.post([id])[0] : structuredClone(row);
+      });
+    } finally {
+      if (batch) await tools!.finish(session!,batch.operationId).catch(()=>undefined);
+      this.savingManual = false;
+    }
   }
 
   getTransaction(id: string): Transaction | undefined {
