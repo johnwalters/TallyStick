@@ -10,7 +10,7 @@ import type { AttachmentDocument } from '../../../shared/attachments';
 })
 export class DocumentPanel implements AfterViewInit {
   @Input({required:true}) service!: AttachmentCommands;
-  @Input({required:true}) rows!: Transaction[];
+  @Input({required:true}) row!: Transaction;
   @Input() readOnly = false;
   @Output() closed = new EventEmitter<void>();
   @Output() edit = new EventEmitter<Transaction>();
@@ -36,7 +36,7 @@ export class DocumentPanel implements AfterViewInit {
   }
 
   private async load() {
-    this.documents = await this.service.list(this.rows.map(row => row.id));
+    this.documents = await this.service.list([this.row.id]);
   }
 
   async run(work: () => Promise<void>) {
@@ -54,12 +54,12 @@ export class DocumentPanel implements AfterViewInit {
 
   save(action: 'attach' | 'replace' | 'relink' | 'detach' | 'copy' | 'web', doc?: AttachmentDocument) {
     if (this.readOnly || this.busy) return;
-    const transactionIds = this.rows.map(row => row.id);
+    const transactionId = this.row.id;
     void this.run(async () => {
       let context = this.service.context();
       if (action === 'detach') {
-        if (!confirm('Remove this document from this transaction? The original file and other links will be kept.')) return;
-        await this.service.change(context, { action, transactionIds, documentId: doc!.id });
+        if (!confirm('Remove this document from this transaction? Any copy stored in this book for this transaction will be deleted. Original files outside TallyStick will be kept.')) return;
+        await this.service.change(context, { action, transactionId, documentId: doc!.id });
         this.changed.emit();
         return;
       }
@@ -69,8 +69,8 @@ export class DocumentPanel implements AfterViewInit {
       for (const selectionToken of tokens) {
         const mode = action === 'web' || action === 'relink' ? 'linked' : this.managed || action === 'copy' ? 'managed' : 'linked';
         const expectedRevision = await this.service.change(context, doc
-          ? { action: action === 'relink' || action === 'web' ? 'relink' : 'replace', transactionIds, selectionToken, mode, documentId: doc.id }
-          : { action: 'attach', transactionIds, selectionToken, mode });
+          ? { action: action === 'relink' || action === 'web' ? 'relink' : 'replace', transactionId, selectionToken, mode, documentId: doc.id }
+          : { action: 'attach', transactionId, selectionToken, mode });
         context = { ...context, expectedRevision };
         if (action === 'web') { this.url = ''; this.webTarget = undefined; }
         this.changed.emit();

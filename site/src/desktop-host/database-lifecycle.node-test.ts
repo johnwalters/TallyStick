@@ -1,3 +1,5 @@
+import { applySchema10Migration } from '../app/core/sqlite-gateway/schema-v10-migration';
+import { removeDeletedCopies } from './deleted-attachments';
 import { BookArchive } from './book-archive';
 import { recoverWithApproval, restoreWithApproval } from './archive-dialogs';
 import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
@@ -114,6 +116,7 @@ async function databaseBytes(companyId: string, schemaVersion = CURRENT_SQLITE_S
       database.run('UPDATE schema_version SET version = ?', [8]);
     }
     if (schemaVersion >= 9) applySchema9Migration(database);
+    if (schemaVersion >= 10) applySchema10Migration(database);
     database.run(`INSERT INTO company(id, name, currency, fiscal_year_start_month, accounting_basis, active_tax_year)
       VALUES (?, ?, 'USD', 1, 'CASH', 2026)`, [companyId, `Company ${companyId}`]);
     database.run(`INSERT INTO company_profile(company_id, legal_name, display_name, created_at, modified_at)
@@ -605,8 +608,8 @@ test('attachment sessions follow the authoritative SQLite image and expire on re
   }
 });
 
-async function rental() {
-  const db = new (await sql()).Database(await databaseBytes('rental'));
+async function rental(version = 10) {
+  const db = new (await sql()).Database(await databaseBytes('rental', version));
       db.run(`INSERT INTO financial_account(id,type,name,institution_or_entity,opening_balance_minor,opening_balance_date,
         account_type,detail_type,classification_status,import_enabled,supported_source_kinds_json,opening_balance_source)
         VALUES ('bank','BANK','Checking','Bank','0','2026-01-01','BANK','Checking','CONFIRMED',1,'["CSV"]','DERIVED_EQUITY');
@@ -617,10 +620,10 @@ async function rental() {
   return db;
 }
 
-async function archiveBook(t: import('node:test').TestContext) {
+async function archiveBook(t: import('node:test').TestContext, version = 10) {
   const setup = await fixture();
   t.after(() => rm(setup.root, { recursive: true, force: true }));
-  const db = await rental();
+  const db = await rental(version);
   const base = path.dirname(setup.activePath);
   const storage = databaseAttachments(db).storageId;
   const id = crypto.randomUUID();
@@ -726,7 +729,7 @@ test('restores legacy SQLite by migrating a private image before activation', as
   const bytes = await databaseBytes('legacy', 8);
   await writeFile(source, bytes);
   await manager.recoverBackup(source, path.join(root, 'new.sqlite'), bytes);
-  assert.equal(manager.schemaVersion((await manager.startup()).bytes!), 9);
+  assert.equal(manager.schemaVersion((await manager.startup()).bytes!), 10);
   assert.deepEqual(new Uint8Array(await readFile(source)), bytes);
 });
 
@@ -827,7 +830,7 @@ for (const format of ['sqlite', 'tallybackup']) {
       assert.equal(databaseAttachments(reopened).links.length, 0);
       assert.equal(await companyId(reopened.export()), 'legacy');
       const next = await manager.backup(reopened.export());
-      assert.equal((await manager.inspectArchive(next.path)).manifest.schemaVersion, 9);
+      assert.equal((await manager.inspectArchive(next.path)).manifest.schemaVersion, 10);
     } else {
       assert.equal(reopened.exec('SELECT description FROM transaction_record')[0].values[0][0], 'rent');
     }
@@ -891,9 +894,62 @@ test('pre-migration backup restores to a current book and the next backup includ
   const result = await manager.restoreArchive(safety.path,manifest,undefined,current);
   assert.deepEqual(new Uint8Array(await backupImage(result.safetyBackupPath!)),current);
   const restored = (await manager.startup()).bytes!;
-  assert.equal(manager.schemaVersion(restored),9);
+  assert.equal(manager.schemaVersion(restored),10);
   assert.equal(await companyId(restored),'old-book');
   const next = await manager.backup(restored);
   assert.deepEqual(await backupImage(next.path),Buffer.from(restored));
   assert.equal((await manager.inspectArchive(next.path)).manifest.counts.managedFiles,0);
+});
+
+test('excluded deletion cleans only verified managed copies after successful persistence', async t => {
+  for (const changed of [false, true]) {
+    const { bytes, file, activePath, external, receipt } = await archiveBook(t);
+    const engine = await sql();
+    const host = new SqliteHostStore(engine, removeDeletedCopies);
+    const db = new engine.Database(bytes);
+    db.run("UPDATE transaction_record SET state='EXCLUDED'");
+    host.open(db.export(), activePath);
+    db.run('DELETE FROM transaction_attachment; DELETE FROM attachment_document; DELETE FROM attachment_content; DELETE FROM transaction_record;');
+    const next = db.export();
+    db.close();
+    const original = await readFile(external);
+    assert.throws(() => host.persistAndReplace(next, () => { throw new Error('disk full'); }), /disk full/);
+    assert.deepEqual(await readFile(file), receipt);
+    if (changed) await writeFile(file, 'unexpected');
+    host.persistAndReplace(next, () => {});
+    if (changed) assert.equal(await readFile(file, 'utf8'), 'unexpected');
+    else await assert.rejects(readFile(file), /ENOENT/);
+    assert.deepEqual(await readFile(external), original);
+    host.close();
+  }
+});
+
+test('schema 9 shared receipts become independent on upgrade and archive restore', async t => {
+  const {manager,activePath,root,bytes,receipt} = await archiveBook(t, 9);
+  const engine = await sql();
+  const db = new engine.Database(bytes);
+  db.run(`INSERT INTO transaction_record(id,account_id,posting_date,amount_minor,currency,raw_description,description,state,created_at_utc,modified_at_utc)
+    SELECT 'tx2',account_id,posting_date,amount_minor,currency,raw_description,description,state,created_at_utc,modified_at_utc FROM transaction_record WHERE id='tx';
+    INSERT INTO transaction_attachment SELECT 'tx2',document_id,display_order,caption FROM transaction_attachment WHERE transaction_id='tx'`);
+  const legacy = db.export();
+  db.close();
+  await writeFile(activePath,legacy);
+  const backup = await manager.backup(legacy,'PRE_MIGRATION');
+  const {manifest} = await manager.inspectArchive(backup.path);
+  const check = async (file: string) => {
+    const saved = await readFile(file);
+    assert.equal(manager.schemaVersion(saved),10);
+    const snapshot = new engine.Database(saved);
+    const graph = databaseAttachments(snapshot);
+    snapshot.close();
+    assert.equal(new Set(graph.links.map(l => l.documentId)).size,6);
+    assert.equal(new Set(graph.contents.map(c => c.relativePath)).size,2);
+    for (const item of graph.contents) assert.deepEqual(await readFile(path.join(path.dirname(file),item.relativePath)),receipt);
+  };
+  const current = await manager.upgradeAttachments(legacy);
+  await check(activePath);
+  assert.equal((await manager.inspectArchive((await manager.backup(current)).path)).manifest.counts.managedFiles,2);
+  const restored = path.join(root,'converted.sqlite');
+  await manager.restoreArchive(backup.path,manifest,restored);
+  await check(restored);
 });

@@ -127,7 +127,12 @@ export class ImportPipelineService {
       status: 'ACCEPTED',
       documents: source.kind === 'CSV' || source.kind === 'EXCEL' ? [...normalized]
         .filter(([key, value]) => /^ATTACHMENT(?: (?:[2-9]|\d{2,}))?$/.test(key) && value)
-        .map(([, location]) => ({
+        // Pasted macOS paths can include shell quotes inside the CSV or Excel cell.
+        .map(([, value]) => value.startsWith("'") && value.endsWith("'") && value.length >= 2
+          ? value.slice(1, -1).replaceAll("'\\''", "'")
+          : value)
+        .filter(Boolean)
+        .map(location => ({
           rowNumber, location, mode: /^https:\/\//i.test(location) ? 'linked' : 'managed',
         })) : undefined,
       categoryName: source.kind === 'CSV' || source.kind === 'EXCEL' ? normalized.get('CATEGORY') || undefined : undefined,

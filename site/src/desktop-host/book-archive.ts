@@ -1,3 +1,4 @@
+import { CURRENT_SQLITE_SCHEMA_VERSION } from '../shared/schema-version';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -46,13 +47,13 @@ async function storeFile(source: string, folder: string, relative: string) {
   return inspectFile(source, { path: target, created() {} });
 }
 
-export async function copyManaged(graph: AttachmentGraph, source: string, folder?: string, progress: Progress = {}) {
+export async function copyManaged(graph: AttachmentGraph, source: string, folder?: string, progress: Progress = {}, originalPaths?: Map<string, string>) {
   let count = 0;
   for (const item of graph.contents) {
     progress.signal?.throwIfAborted();
     progress.report?.('Checking document ' + ++count + ' of ' + graph.contents.length);
     try {
-      const file = join(source, item.relativePath);
+      const file = join(source, originalPaths?.get(item.sha256) ?? item.relativePath);
       const copy = folder ? await storeFile(file, folder, item.relativePath) : await inspectFile(file);
       if (copy.sha256 !== item.sha256 || copy.byteCount !== item.byteCount) throw new Error();
     } catch {
@@ -109,7 +110,7 @@ export class BookArchive {
                 const staged = join(temp, 'source' + extname(file));
                 const info = await inspectFile(file, { path: staged, created() {} });
                 if (doc.sha256 && doc.sha256 !== info.sha256) throw new Error('Source changed.');
-                const found = graph.contents.find(c => c.sha256 === info.sha256);
+                const found = Number(db.exec("SELECT version FROM schema_version")[0].values[0][0]) === 9 && graph.contents.find(c => c.sha256 === info.sha256);
                 if (found) return { item: found, type: info.mediaType };
                 const id = randomUUID();
                 const relativePath = managedPath(graph.storageId, now.getUTCFullYear(), id, info.extension);
@@ -175,7 +176,7 @@ export class BookArchive {
     return temporary(async folder => {
       const files = await unpack(file, folder, progress);
       const manifest: ArchiveManifest = JSON.parse(await fs.readFile(join(folder, format.manifest), 'utf8'));
-      if (manifest?.formatVersion !== format.version || !Number.isInteger(manifest.schemaVersion) || manifest.schemaVersion < 1 || manifest.schemaVersion > SCHEMA_9_VERSION ||
+      if (manifest?.formatVersion !== format.version || !Number.isInteger(manifest.schemaVersion) || manifest.schemaVersion < 1 || manifest.schemaVersion > CURRENT_SQLITE_SCHEMA_VERSION ||
           !Number.isSafeInteger(manifest.buildNumber) || manifest.buildNumber < 0 || typeof manifest.applicationVersion !== 'string' ||
           !manifest.applicationVersion || new Date(manifest.createdAtUtc).toISOString() !== manifest.createdAtUtc ||
           !isDeepStrictEqual(manifest.files, files)) throw new Error('Unsupported archive or damaged inventory.');

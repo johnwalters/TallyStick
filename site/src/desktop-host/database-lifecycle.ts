@@ -1,3 +1,4 @@
+import { SCHEMA_10_VERSION, validateSchema10Database } from '../app/core/sqlite-gateway/schema-v10-migration';
 import { migrateDatabase } from '../app/core/sqlite-gateway/migrate-database';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -61,7 +62,7 @@ export class DatabaseLifecycleManager {
   private get archives() { return new BookArchive(this.sql, bytes => this.validateDatabase(bytes)); }
 
   private graph(bytes: Uint8Array) {
-    return this.schemaVersion(bytes) === 9 ? this.archives.read(bytes, (_, graph) => graph) : undefined;
+    return this.schemaVersion(bytes) >= SCHEMA_9_VERSION ? this.archives.read(bytes, (_, graph) => graph) : undefined;
   }
 
   async inspectArchive(source: string, progress: Progress = {}) {
@@ -79,7 +80,7 @@ export class DatabaseLifecycleManager {
       if (destination) settings.databases[target] = { displayName: name };
       else settings.databases[target].displayName = name;
       settings.currentDatabasePath = target;
-      await this.activate(this.stagedSnapshot(bytes), folder, settings, !destination, progress);
+      await this.activate(this.stagedSnapshot(bytes), folder, settings, !destination, progress, this.legacyPaths(bytes));
       return { operation: 'RESTORE' as const, path: target, safetyBackupPath: safety?.path, restartRequired: true, completedAtUtc: this.now().toISOString() };
     }, progress);
   }
@@ -113,8 +114,29 @@ export class DatabaseLifecycleManager {
     } finally { db.close(); }
   }
 
+  private legacyPaths(bytes: Uint8Array) {
+    if (this.schemaVersion(bytes) !== SCHEMA_9_VERSION) return undefined;
+    return new Map(this.graph(bytes)!.contents.map(item => [item.sha256, item.relativePath]));
+  }
+
+  // Run after verifying the pre-migration archive. Only shared managed files
+  // need a new storage tree. All other books can upgrade in place.
+  async upgradeAttachments(bytes: Uint8Array) {
+    const paths = this.legacyPaths(bytes);
+    if (!paths) return bytes;
+    const image = this.stagedSnapshot(bytes);
+    const settings = await this.readSettings();
+    const file = settings.currentDatabasePath;
+    if (this.graph(image)!.contents.length === paths.size) {
+      await this.writeVerifiedDatabase(file, image, true);
+      return image;
+    }
+    await this.activate(image, path.dirname(file), settings, true, {}, paths);
+    return new Uint8Array(await fs.readFile(file));
+  }
+
   private async activate(bytes: Uint8Array, source: string, next: DatabaseLocationSettings, replace: boolean,
-    progress: Progress = {}) {
+    progress: Progress = {}, originalPaths?: Map<string, string>) {
     const target = next.currentDatabasePath;
     const graph = this.graph(bytes);
     if (!graph?.contents.length) {
@@ -141,7 +163,7 @@ export class DatabaseLifecycleManager {
     if (await fs.realpath(attachments) !== attachments) throw new Error('Choose a folder without an Attachments alias.');
     const stage = await fs.mkdtemp(path.join(attachments, '.restore-'));
     try {
-      await copyManaged(graph, await fs.realpath(source), stage, progress);
+      await copyManaged(graph, await fs.realpath(source), stage, progress, originalPaths);
       await fs.rename(path.join(stage, 'Attachments', graph.storageId), path.join(attachments, storage));
       await copyManaged(result, base, undefined, progress);
       progress.signal?.throwIfAborted();
@@ -413,6 +435,7 @@ export class DatabaseLifecycleManager {
         validateSchema7Database(database);
       }
       if (schemaVersion === SCHEMA_8_VERSION) validateSchema8Database(database);
+      if (schemaVersion === SCHEMA_10_VERSION) validateSchema10Database(database);
       if (schemaVersion === SCHEMA_9_VERSION) validateSchema9Database(database);
     } catch (error) {
       if (error instanceof Error && /SQLite|schema|company/.test(error.message)) throw error;

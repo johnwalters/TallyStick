@@ -40,8 +40,16 @@ export class BackupBundleService {
       if (!Number.isInteger(data.schemaVersion) || data.schemaVersion !== bundle.schemaVersion) return { valid: false, reason: 'Backup manifest and payload schema versions do not match.' };
       if (bundle.schemaVersion >= 9) {
         if (!data.attachments) return { valid: false, reason: 'Missing attachment metadata.' };
-        try { validateAttachments(data.attachments, new Set(data.transactions.map(row => row.id))); }
-        catch { return { valid: false, reason: 'Invalid attachment metadata.' }; }
+        const ids = new Set(data.transactions.map(row => row.id));
+        if (bundle.schemaVersion === 9) {
+          try { validateAttachments(data.attachments, ids, true); }
+          catch { return { valid: false, reason: 'Invalid attachment metadata.' }; }
+        }
+        try { validateAttachments(data.attachments, ids); }
+        catch {
+          return { valid: false, reason: bundle.schemaVersion === 9
+            ? 'Restore shared attachments from a complete .tallybackup archive.' : 'Invalid attachment metadata.' };
+        }
       } else if (data.attachments !== undefined) {
         return { valid: false, reason: 'Unexpected legacy attachment metadata.' };
       }

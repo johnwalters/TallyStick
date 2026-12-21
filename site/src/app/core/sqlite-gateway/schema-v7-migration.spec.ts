@@ -319,7 +319,7 @@ describe('schema 9 attachment migration', () => {
     const db = await schema8();
     const gateway = new SqliteDatabaseGateway();
     await gateway.open(db.export());
-    expect(gateway.schemaVersion()).toBe(9);
+    expect(gateway.schemaVersion()).toBe(10);
     for (const { name } of rows(db, "SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'")) {
       const query = 'SELECT * FROM ' + name + ' ORDER BY rowid';
       expect(gateway.execute(query)).withContext(String(name)).toEqual(rows(db, query));
@@ -343,7 +343,7 @@ describe('schema 9 attachment migration', () => {
     await expectAsync(gateway.open(db.export())).toBeRejectedWithError(/already exists/);
     expect(gateway.schemaVersion()).toBe(8);
     expect(gateway.execute("SELECT name FROM sqlite_master WHERE name='attachment_book'")).toEqual([]);
-    db.run('UPDATE schema_version SET version = 10');
+    db.run('UPDATE schema_version SET version = 11');
     await expectAsync(gateway.open(db.export())).toBeRejectedWithError(/Unsupported SQLite schema/);
     expect(write).not.toHaveBeenCalled();
     gateway.close();

@@ -1,3 +1,4 @@
+import { SCHEMA_10_VERSION, validateSchema10Database } from '../app/core/sqlite-gateway/schema-v10-migration';
 import type { AttachmentStore } from './attachment-store';
 import { databaseAttachments, SCHEMA_9_VERSION, validateSchema9Database } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { Database, SqlJsStatic } from 'sql.js';
@@ -29,7 +30,8 @@ export class SqliteHostStore {
     });
   }
 
-  constructor(private readonly sql: SqlJsStatic) {}
+  constructor(private readonly sql: SqlJsStatic,
+    private readonly removeDeletedCopies?: (path: string, previous: Database, next: Database) => void) {}
 
   open(bytes: Uint8Array | undefined, selectedPath: string): void {
     const next = this.createDatabase(bytes);
@@ -41,11 +43,17 @@ export class SqliteHostStore {
 
   persistAndReplace(bytes: Uint8Array, persist: (validatedBytes: Uint8Array) => void): void {
     const next = this.createDatabase(bytes);
+    const previous = this.database;
     try {
       persist(bytes);
     } catch (error) {
       next.close();
       throw error;
+    }
+    // Never unlink a file before the replacement image has been persisted.
+    if (previous && this.selectedPath) {
+      try { this.removeDeletedCopies?.(this.selectedPath, previous, next); }
+      catch { console.warn('Could not clean up deleted attachments. The database was saved.'); }
     }
     this.swapDatabase(next);
   }
@@ -100,6 +108,7 @@ export class SqliteHostStore {
       }
       if (version === 7) validateSchema7Database(database);
       if (version === SCHEMA_8_VERSION) validateSchema8Database(database);
+      if (version === SCHEMA_10_VERSION) validateSchema10Database(database);
       if (version === SCHEMA_9_VERSION) validateSchema9Database(database);
     }
     return database;

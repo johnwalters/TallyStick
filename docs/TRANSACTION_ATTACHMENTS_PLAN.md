@@ -8,15 +8,15 @@ A user can open the evidence for a transaction without hunting through folders. 
 
 Import a Ramona property tax payment with a receipt path. The preview shows the filename, the destination account, and **Managed copy**. After import, click the paperclip to view the receipt. The original stays where it is. Open the same receipt from P&L detail after posting.
 
-A single mortgage statement can support twelve payments. Attach it to the selected transactions in one operation. Each transaction can also have its own receipts. A complete archive needs only one copy of shared content.
+Each transaction owns its documents. Adding the same receipt to two transactions creates two independent copies. Removing one leaves the other intact.
 
 ## Recommended defaults
 
 | Choice | First release |
 | --- | --- |
-| Cardinality | Zero or more documents per transaction. One document can support several transactions. No separate attachment per split. |
+| Cardinality | Zero or more documents per transaction. Each document belongs to one transaction. No separate attachment per split. |
 | Add from the editor | **Save a copy with this book** selected for local files. Offer **Link to original** alongside it. Remember no global preference across books. |
-| CSV or Excel | Optional **Attachment** column. Local paths default to managed copies after approval. Allow linking local files instead during preview. |
+| CSV or Excel | Optional **Attachment** column. Copy approved local files into the book. Show filenames and backup coverage in preview. |
 | Web | HTTPS link by default. Contact the site only after an explicit user action. |
 | Preview | PDFs, JPEGs and PNGs in the app. Open XLSX and other permitted office files in the default application on request. Show unsupported formats clearly. |
 | Accounting | Adding, changing or removing evidence never changes amounts, dates, posting state, splits, transfer matches, tax treatment or report totals. |
@@ -25,13 +25,13 @@ A single mortgage statement can support twelve payments. Attach it to the select
 
 ## Transaction experience
 
-- Show a paperclip and count in the transaction list. Provide **Add attachment** even on rows with none. Support keyboard access, accessible labels and a filter for missing or unavailable documents. Load metadata in bulk. Never open files or contact websites while scrolling.
+- Show a paperclip and count in the transaction list. Provide **Add attachment** even on rows with none. Support keyboard access, accessible labels and a book-wide **Check attachments** action in Database. Load metadata in bulk. Never open files or contact websites while scrolling.
 - Open a side panel from Transactions or a report detail transaction. Show date, amount, payee, filename, source, size when known and protection status. Report detail opens read-only with a route to the transaction.
 - Support Pending, Posted, Excluded and matched rows. Keep evidence on the original transaction through post, undo, exclusion and transfer matching. Do not silently copy it to the other side of a transfer.
 - Provide **Add files**, **Paste link**, **Preview**, **Open externally**, **Reveal in Finder**, **Relink**, **Replace**, **Save a copy with this book** and **Remove from transaction** where applicable. Relinking one row leaves other rows unchanged unless the user explicitly selects them.
 - Show PDF pages with zoom and navigation, image fit and zoom, and document switching. Restore focus on close. Clicking or dragging onto the backdrop must not discard work. Confirm discarding unsaved edits.
 - Say “The receipt is on a drive that’s unavailable. Reconnect the drive or choose Relink.” Distinguish missing files, denied access, changed content, invalid format, offline URLs and unsupported preview. Keep the transaction usable.
-- Show **Managed · included in backups**, **Linked · original required** or **Web · internet required**. A removed link never deletes a user’s original. Show how many transactions still use a shared document.
+- Show **Managed · included in backups**, **Linked · original required** or **Web · internet required**. A removed link never deletes a user’s original.
 
 ## Import contract
 
@@ -47,9 +47,9 @@ Date,Description,Amount,Payee,Memo,Reference,Category,Attachment
 1. Accept one location per optional column. For more documents use **Attachment 2**, **Attachment 3**, etc. Determine each attachment independently. Local files default to managed copies and HTTPS addresses remain links. Blank cells have no effect. Preserve quoted commas, Unicode and spaces. Keep Reference and Memo independent.
 2. Resolve relative paths against the folder chosen in preview. Never use the process working directory. Show the resolved target before approval.
 3. Treat imported paths as untrusted text. Preview syntax and counts first. Require explicit approval for local files or a selected folder before reading, copying or even probing them. Reject escapes via traversal or symlinks. Never execute a path or follow an imported URL automatically.
-4. Show issues by row and filename with **Relink**, **Skip attachment** or **Clear upload**. For an unresolved reference offer an explicit choice to retain a broken link. Never silently drop a document or reject a valid financial row solely because a file is missing. No attachments for skipped or rejected transactions.
+4. Show issues by row and filename with **Locate file**, **Skip attachment** or **Clear upload**. Show **Choose folder** only for unresolved relative paths. Never silently drop a document or reject a valid financial row solely because a file is missing. No attachments for skipped or rejected transactions.
 5. Commit approved links and attachments with their Pending rows. A failed managed copy leaves the batch uncommitted until the user retries or explicitly skips it. Clearing or replacing a preview releases handles and staged files. Check destination book and account again at commit.
-6. No automatic changes to existing transactions on reimport. Offer manual selection for bulk attachment. Leave statement-specific QBO, OFX and Amazon parsing unchanged. Omit paths and URLs from financial exports, printouts, diagnostics and logs by default.
+6. No automatic changes to existing transactions on reimport. Leave statement-specific QBO, OFX and Amazon parsing unchanged. Omit paths and URLs from financial exports, printouts, diagnostics and logs by default.
 
 ## Architecture and persistence
 
@@ -57,13 +57,13 @@ Keep Angular behind the application service interface. The UI uses an attachment
 
 The implemented AttachmentProvider resolves an approved source in the host. ManagedAttachmentProvider locates book-owned content, FileAttachmentProvider holds a local path and WebAttachmentProvider holds an HTTPS location. Verification, sandboxed preview and collection are shared host operations. The viewer receives bytes for one verified document. It has no filesystem bridge.
 
-- Add application commands for list, attach, bulk attach, replace, detach, relink, open, verify, create archive and restore. Require the current book session and revision for writes. Resolve the authorized reference in the host. Never expose a general file-read, URL-fetch or shell command to the renderer.
-- Add a versioned migration from schema 8 to the next available schema, currently 9. Start existing books with zero attachments. Back up and verify before migration. Update shared schema constants, native validation, portable serialization, repository parity and future-version rejection together.
+- Add application commands for list, attach, replace, detach, relink, open, verify, create archive and restore. Require the current book session and revision for writes. Resolve the authorized reference in the host. Never expose a general file-read, URL-fetch or shell command to the renderer.
+- Schema 9 introduced attachments. Schema 10 assigns each document and managed copy to a single transaction. Verify a safety archive before upgrading. Split shared references and verify the independent files before activating the migrated book. Apply the same conversion on archive restore.
 - Store a stable book storage ID, document records, managed content records and transaction-document links. Document fields include UUID, provider, original filename, media type, byte count, created/modified UTC, optional verified SHA-256 and a provider-specific locator. Enforce exactly one applicable locator. Managed hashes and sizes are required. Web links can have unknown size and hash.
-- Use a unique transaction/document pair with display order and optional caption. Foreign keys guard links. Persist the full relationship graph in the SQLite repository’s delete/reinsert cycle, deleting links first and restoring them after transactions. Do not trigger physical deletion during a repository flush. Include metadata in portable round trips or reject unsupported recovery explicitly.
+- Use a unique document ID in the transaction links with display order and optional caption. Foreign keys guard links. Persist the full relationship graph in the SQLite repository’s delete/reinsert cycle, deleting links first and restoring them after transactions. Do not trigger physical deletion during a repository flush. Include metadata in portable round trips or reject unsupported recovery explicitly.
 - Use a private sibling folder such as **Attachments/<book-storage-id>/2026/<uuid>.pdf**. Store managed locations relative to the book folder. Generate filenames internally. Disallow links outside the managed root. Isolate books even if two databases share a directory. A restored independent copy must have its own physical storage.
-- Stream copies to private staging, compute SHA-256, verify size and type, reuse identical content within the same book, then publish immutable files before committing references. Serialize writes per book. On failure, recover using a durable operation journal and clean only proven unreferenced staged content. Never overwrite an existing document.
-- Audit attachment changes with transaction and document IDs, operation and timestamp. Keep sensitive paths and URL credentials out of audit messages. Remove only the association on detach. Retain unreferenced managed files until explicit cleanup with a verified recovery copy and a final reference check. Never delete external originals.
+- Stream copies to private staging, compute SHA-256, verify size and type, then publish immutable files before committing references. Serialize writes per book. On failure, recover using a durable operation journal and clean only proven unreferenced staged content. Never overwrite an existing document.
+- Audit attachment changes with transaction and document IDs, operation and timestamp. Keep sensitive paths and URL credentials out of audit messages. After a successful detach, replacement or transaction deletion, remove the verified managed copy. Never delete external originals.
 - Verify actual file signatures and apply byte, image dimension and rendering limits. Preview in an isolated viewer with scripts, embedded launches and external requests disabled. Block executable files, active HTML, unsafe schemes and shell interpolation. For web previews or collection, restrict redirects and private network destinations, enforce timeouts and avoid credentials or browser cookies. Offer **Open in browser** for sign-in pages. Never store passwords or access tokens as part of a link.
 
 ## Backup, relocation and recovery
@@ -97,7 +97,7 @@ Show one latest verified backup and keep the backup folder preference per book.
 Each phase ends with tested behavior. Keep incomplete document features disabled in production until recovery is available.
 
 - [x] **ATT-01 · Contracts and migration.** Define provider, application and bridge contracts, storage layout and archive format. Verify migration from actual schema 8 fixtures, future-schema rejection, rollback and SQLite/in-memory parity. Reconcile the old P2-011 and P8 checklist claims against tests.
-- [x] **ATT-02 · Managed files and links.** Implement host services, audit and transaction associations. Test identical names, duplicate content, shared statements, failed saves, crash cleanup and a routine unrelated transaction save.
+- [x] **ATT-02 · Managed files and links.** Implement host services, audit and transaction associations. Test identical names, duplicate content, independent copies, failed saves, crash cleanup and a routine unrelated transaction save.
 - [x] **ATT-03 · Backup and lifecycle.** Build archive creation, optional collection, verification, restore, move and recovery. Test a restore onto a clean machine with original folders unavailable. Verify collected links work offline and unchanged live links still point to the originals.
 - [x] **ATT-04 · Transaction UI.** Add paperclips, editor, previews and relinking. Test new and posted rows, keyboard access, background drags, missing drives, unsupported formats, web failures and switching books while viewing.
 - [x] **ATT-05 · Import.** Support optional CSV and Excel columns, approval and issue resolution. Test relative and absolute paths, commas, duplicate filenames, untrusted inputs, wrong destinations, Clear upload, retry and existing files without attachments.
@@ -119,18 +119,18 @@ Deferred beyond this plan: OCR, automatic receipt matching, cloud synchronizatio
 Schema 9 adds `attachment_book`, `attachment_content`, `attachment_document` and `transaction_attachment`. Existing books receive a storage UUID and no documents. The contracts in `site/src/shared/attachments.ts`, `application-interface/attachments.ts` and `bridge/attachment-bridge.types.ts` define the layout, ZIP manifest and optional services. File operations and archive creation remain disabled.
 
 - `schema-v7-migration.spec.ts` builds populated schema 8 SQLite bytes, compares legacy tables after migration and checks rollback and future-version rejection.
-- `attachments.spec.ts` exercises both repositories, shared documents, ordinary saves, invalid metadata, transaction rollback and portable recovery.
+- `attachments.spec.ts` exercises both repositories, independent documents, ordinary saves, invalid metadata, transaction rollback and portable recovery.
 - `database-lifecycle.node-test.ts` checks safety backup bytes, failed backup preservation and invalid schema 9 rejection. The P8 checklist in [tasks.md](tasks.md) keeps physical document verification open.
 
 ## ATT-02 verification
 
-The application service supports bulk attach, list, verify, replace, relink and detach. It checks the book session and revision again after file preparation. Each association change and its audit event share one repository transaction. Remove links before permanently deleting an excluded transaction. A detached document and its managed content remain available for future cleanup.
+The application service supports attach, list, verify, replace, relink and detach for a single transaction. It checks the book session and revision again after file preparation. Each change and its audit event share one repository transaction.
 
 The desktop host accepts single-use selections from a native picker callback. It streams files up to 50 MiB, checks signatures, hashes local files and verifies managed copies before publication. It stores HTTPS references without fetching them. File signatures are an initial format check. Rendering and opening untrusted documents remain separate work.
 
 Managed storage requires a filesystem supporting hard links and directory sync. A private staging entry serves as the durable journal. Publication adds an exclusive second name for the same file. Finalization and recovery compare the two file identities and consult the current SQLite image before removing an unpublished or abandoned copy. Referenced copies survive. Unsupported filesystems must fail the operation without overwriting an existing file. Test additional volume formats before rollout.
 
-- Browser tests cover shared links, changes limited to selected rows, audit privacy, post/undo/exclude, unrelated saves, stale revisions and failed host writes on the two repository implementations.
+- Browser tests cover independent links, changes limited to selected rows, audit privacy, post/undo/exclude, unrelated saves, stale revisions and failed host writes on the two repository implementations.
 - Desktop tests cover streaming, duplicate bytes, identical filenames, interrupted saves before and after commit, expired picker grants, symlinks, changed or missing files, format and size limits. Electron smoke compares synthetic file bytes and checks cleanup after an abandoned save.
 - Verification passed with 359 browser tests, 77 Cash Flow production acceptance tests, 30 desktop tests, production build, isolated Electron smoke, TypeScript and dependency checks.
 

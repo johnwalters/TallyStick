@@ -1,4 +1,4 @@
-import { DocumentTools, ImportDocument, PreparedAttachment, newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
+import { DocumentTools, ImportAttachmentError, ImportDocument, PreparedAttachment, newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { TransactionAttachments } from './transaction-attachments.service';
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import * as XLSX from 'xlsx';
@@ -1293,8 +1293,17 @@ export class DefaultAccountingApplication implements AccountingApplication {
         throw new AccountingError('STATE_CONFLICT', 'Only Excluded transactions can be permanently deleted.');
       }
       const deletedIds = new Set(ids);
-      if (this.repository.attachments.links.some(link => deletedIds.has(link.transactionId))) {
-        throw new AccountingError('TRANSACTION_HAS_ATTACHMENTS', 'Remove the attached documents from the selected transactions before deleting them. The original files will be kept.');
+      const graph = this.repository.attachments;
+      const removed = new Set(graph.links.filter(link => deletedIds.has(link.transactionId)).map(link => link.documentId));
+      if (removed.size) {
+        graph.links = graph.links.filter(link => !deletedIds.has(link.transactionId));
+        const unused = new Set<string>();
+        graph.documents = graph.documents.filter(doc => {
+          if (!removed.has(doc.id)) return true;
+          if (doc.provider === 'managed') unused.add(doc.contentId);
+          return false;
+        });
+        graph.contents = graph.contents.filter(content => !unused.has(content.id));
       }
       transactions.forEach(transaction => {
         const match = transaction.transferMatchId ? this.repository.transfers.get(transaction.transferMatchId) : undefined;
@@ -1560,12 +1569,14 @@ export class DefaultAccountingApplication implements AccountingApplication {
     if (!expected || expected.length !== entries.length || expected.some((e,i) => e.rowNumber !== entries[i].rowNumber)) {
       throw new Error('Review each attachment before importing.');
     }
-    const selected = structuredClone(entries.filter(e => e.mode !== 'skip'));
+    const included = entries.filter(e => e.mode !== 'skip');
+    const selected = structuredClone(included);
     const rows = new Map<number, PreparedAttachment[]>();
     if (!selected.length) return this.commitRows(token, rows);
     const tools = this.attachmentStorage as DocumentTools;
     if (!tools) throw new Error('Open the desktop app or skip the attachments.');
     const batch = await tools.prepareBatch(tools.session, selected);
+    if ('failedIndex' in batch) throw new ImportAttachmentError(entries.indexOf(included[batch.failedIndex]), batch.reason);
     try {
       check();
       if (batch.items.length !== selected.length) throw new Error('Incomplete document batch.');
@@ -1623,8 +1634,8 @@ export class DefaultAccountingApplication implements AccountingApplication {
         const linked = new Set<string>();
         for (const {content, document} of documents?.get(row.rowNumber) ?? []) {
           if (linked.has(document.id)) continue;
-          if (content && !graph.contents.some(c => c.id === content.id)) graph.contents.push(content);
-          if (!graph.documents.some(d => d.id === document.id)) graph.documents.push(document);
+          if (content) graph.contents.push(content);
+          graph.documents.push(document);
           graph.links.push({transactionId: transaction.id, documentId: document.id, displayOrder: linked.size});
           linked.add(document.id);
           this.record('ATTACHMENT_ATTACH', 'Transaction', transaction.id, undefined, {documentId: document.id}, undefined, batch.id);

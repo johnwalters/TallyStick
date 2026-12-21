@@ -1,4 +1,4 @@
-import { ImportDocument, importIssue } from '../shared/attachments';
+import { folderRequired, ImportAttachmentError, ImportDocument, importIssue } from '../shared/attachments';
 import { DocumentPanel } from './features/attachments/document-panel';
 import { Component, ElementRef, Inject, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -176,12 +176,55 @@ export class AppComponent {
   importDocuments: ImportDocument[] = [];
   importBusy = false;
   importProblem = '';
-  readonly importIssue = importIssue;
+  private attachmentFailure?: { entry: ImportDocument; reason: string };
 
-  setLocalDocumentMode(mode: 'linked' | 'managed') {
-    for (const item of this.importDocuments) {
-      if (!/^https:/i.test(item.location) && ['managed','linked'].includes(item.mode)) item.mode = mode;
+  isRelative(entry: ImportDocument) {
+    return importIssue(entry) === folderRequired;
+  }
+
+  get hasLocalAttachments() {
+    return this.importDocuments.some(entry => entry.mode === 'managed');
+  }
+
+  private updateImportStatus() {
+    if (!this.importPreview) return;
+    const { acceptedCount, rejectedCount, skippedCount } = this.importPreview.batch;
+    if (this.attachmentInputRequired || this.attachmentFailure) {
+      this.statusTone = 'ERROR';
+      this.statusMessage = 'Review the attachments before importing.';
+    } else {
+      this.statusTone = this.hasLocalAttachments || rejectedCount || this.categoryImportIssues.length ? 'NEUTRAL' : 'SUCCESS';
+      this.statusMessage = this.hasLocalAttachments ? 'Transaction preview ready. Files will be checked when you allow access.' :
+        `Preview ready: ${acceptedCount} accepted, ${rejectedCount} rejected, ${skippedCount} skipped.`;
     }
+  }
+
+  get needsAttachmentFolder() {
+    return !!this.documents && this.importDocuments.some(entry => this.isRelative(entry));
+  }
+
+  attachmentIssue(entry: ImportDocument): string {
+    if (entry.mode === 'skip') return '';
+    if (!this.documents) return 'Open the desktop app to include this attachment.';
+    if (this.attachmentFailure?.entry === entry) return this.attachmentFailure.reason;
+    if (this.isRelative(entry)) return '';
+    return importIssue(entry);
+  }
+
+  get attachmentInputRequired() {
+    return this.needsAttachmentFolder || this.importDocuments.some(entry =>
+      entry.mode !== 'skip' && (!this.documents || !!importIssue(entry)));
+  }
+
+  skipAttachment(entry: ImportDocument) {
+    entry.mode = 'skip';
+    this.clearAttachmentFailure(entry);
+  }
+
+  private clearAttachmentFailure(entry: ImportDocument) {
+    if (this.attachmentFailure?.entry === entry) this.attachmentFailure = undefined;
+    this.importProblem = '';
+    this.updateImportStatus();
   }
 
   async chooseImportPath(entry?: ImportDocument) {
@@ -192,12 +235,15 @@ export class AppComponent {
       if (entry) {
         entry.location = path;
         entry.mode = 'managed';
+        this.clearAttachmentFailure(entry);
+        return;
       } else {
         for (const item of this.importDocuments) {
-          if (!/^(?:\/|[a-z][\w+.-]*:)/i.test(item.location)) item.location = path.replace(/\/$/, '') + '/' + item.location;
+          if (this.isRelative(item)) item.location = path.replace(/\/$/, '') + '/' + item.location;
         }
       }
       this.importProblem = '';
+      this.updateImportStatus();
     } catch { this.importProblem = 'Cannot select that location. Try another file or folder.'; }
   }
   selectedFileName = '';
@@ -477,15 +523,16 @@ export class AppComponent {
   }
 
   get documents() { return this.accounting.attachments; }
-  documentRows: Transaction[] = [];
+  documentRow?: Transaction;
   documentReport = false;
   documentCounts = new Map<string, number>();
-  missingDocuments?: Set<string>;
+  attachmentCheck?: { checked: number; skipped: number; issues: { row: Transaction; name: string; problem: string }[] };
+  attachmentCheckError = '';
   checkingDocuments = false;
 
-  showDocuments(id?: string, report = false) {
+  showDocuments(id: string, report = false) {
     this.documentReport = report;
-    this.documentRows = (id ? [id] : [...this.selectedTransactionIds]).map(key => this.accounting.getTransaction(key)).filter((t): t is Transaction => !!t);
+    this.documentRow = this.accounting.getTransaction(id);
   }
 
   editDocuments(row: Transaction) {
@@ -499,24 +546,36 @@ export class AppComponent {
   }
 
   async checkDocuments() {
-    if (!this.documents || this.checkingDocuments) return;
-    if (this.missingDocuments) { this.missingDocuments = undefined; this.refresh(); return; }
+    const service = this.documents;
+    if (!service || this.checkingDocuments) return;
     this.checkingDocuments = true;
+    this.attachmentCheck = undefined;
+    this.attachmentCheckError = '';
     try {
-      const issues = new Set<string>();
-      const entries = await this.documents.list(this.transactions.map(t => t.id));
-      const checks = new Map<string, string>();
-      for (const {document, link} of entries) {
-        if (document.provider === 'web') continue;
-        if (!checks.has(document.id)) checks.set(document.id, await this.documents.verify(document.id));
-        if (checks.get(document.id) !== 'verified') issues.add(link.transactionId);
+      const context = service.context();
+      const result: NonNullable<AppComponent['attachmentCheck']> = { checked: 0, skipped: 0, issues: [] };
+      for (const {document, link} of await service.list([...service.counts().keys()])) {
+        if (document.provider === 'web') { result.skipped++; continue; }
+        const state = await service.verify(document.id);
+        result.checked++;
+        if (state === 'verified') continue;
+        const row = this.accounting.getTransaction(link.transactionId);
+        if (row) result.issues.push({ row, name: document.originalName,
+          problem: state === 'changed' ? 'File changed' : state === 'missing' ? 'File missing' : 'Unable to verify file' });
       }
-      this.missingDocuments = issues;
-      this.refresh();
+      const current = service.context();
+      if (current.bookSession !== context.bookSession || current.expectedRevision !== context.expectedRevision) {
+        throw new Error('The book changed. Check attachments again.');
+      }
+      this.attachmentCheck = result;
+    } catch (error) {
+      this.attachmentCheckError = (error as Error).message;
     } finally { this.checkingDocuments = false; }
   }
 
   refresh(): void {
+    this.attachmentCheck = undefined;
+    this.attachmentCheckError = '';
     this.documentCounts = this.documents?.counts() ?? new Map();
     this.transactionMonth = this.transactionMonthForRange();
     this.accountFacade.load();
@@ -557,7 +616,6 @@ export class AppComponent {
     if (this.selectedTransactionState === 'PENDING' && this.bulkCategoryId) {
       this.transactions = this.transactions.filter(transaction => this.selectedCategoryIds[transaction.id] === this.bulkCategoryId);
     }
-    if (this.missingDocuments) this.transactions = this.transactions.filter(row => this.missingDocuments!.has(row.id));
     this.applyTransactionSort();
     const visibleTransactionIds = new Set(this.transactions.map(transaction => transaction.id));
     this.selectedTransactionIds = new Set([...this.selectedTransactionIds].filter(id => visibleTransactionIds.has(id)));
@@ -1672,8 +1730,9 @@ export class AppComponent {
       if (!this.importPreview) throw new Error(this.importFacade.error() ?? 'Unable to inspect file.');
       this.importDocuments = this.importPreview.rows.flatMap(row => row.status === 'ACCEPTED' ? row.documents ?? [] : []);
       this.selectedFileName = file.name;
-      this.statusMessage = `Preview ready: ${this.importPreview.batch.acceptedCount} accepted, ${this.importPreview.batch.rejectedCount} rejected, ${this.importPreview.batch.skippedCount} skipped.`;
+      this.updateImportStatus();
     } catch (error) {
+      this.statusTone = 'ERROR';
       this.statusMessage = error instanceof Error ? error.message : 'Unable to inspect file.';
     }
   }
@@ -1694,6 +1753,7 @@ export class AppComponent {
   }
 
   clearUpload(): void {
+    this.attachmentFailure = undefined;
     this.importDocuments = [];
     this.importProblem = '';
     this.importFacade.clear();
@@ -1704,7 +1764,7 @@ export class AppComponent {
   }
 
   async commitImport(): Promise<void> {
-    if (!this.importPreview || this.importBusy) return;
+    if (!this.importPreview || this.importBusy || this.attachmentInputRequired) return;
     if (!this.requireSelectedAccount('committing an import')) return;
     try {
       this.importBusy = true;
@@ -1713,6 +1773,7 @@ export class AppComponent {
       if (this.importDocuments.length) {
         await this.accounting.commitDocumentImport(this.importPreview.previewToken, this.importDocuments, () => this.selectedAccountId);
         this.importFacade.clear();
+        this.attachmentFailure = undefined;
         this.importDocuments = [];
       } else if (!this.importFacade.commit()) throw new Error(this.importFacade.error() ?? 'Unable to commit import.');
       this.statusTone = 'SUCCESS';
@@ -1723,7 +1784,12 @@ export class AppComponent {
       this.clearTransactionFilters();
     } catch (error) {
       this.statusTone = 'ERROR';
-      this.importProblem = this.statusMessage = error instanceof Error ? error.message : 'Unable to commit import.';
+      if (error instanceof ImportAttachmentError && this.importDocuments[error.index]) {
+        this.attachmentFailure = { entry: this.importDocuments[error.index], reason: error.message };
+        this.statusMessage = this.importProblem = 'Nothing was imported. Check the attachment below and try again.';
+      } else {
+        this.importProblem = this.statusMessage = error instanceof Error ? error.message : 'Unable to commit import.';
+      }
     } finally { this.importBusy = false; }
   }
 
@@ -2128,7 +2194,6 @@ export class AppComponent {
   clearSelection(): void { this.selectedTransactionIds.clear(); }
 
   clearTransactionFilters(): void {
-    this.missingDocuments = undefined;
     this.startDate = '';
     this.endDate = '';
     this.transactionMonth = '';
@@ -2317,13 +2382,21 @@ export class AppComponent {
   }
 
   deleteSelectedExcluded(): void {
-    if (!this.requireTransactionScope([...this.selectedTransactionIds], 'deleting transactions')) return;
-    const count = this.selectedTransactionIds.size;
-    if (!count || !window.confirm(`Permanently delete ${count} excluded transaction${count === 1 ? '' : 's'}? This cannot be undone.`)) return;
-    this.transactionFacade.deleteExcluded([...this.selectedTransactionIds]);
-    if (this.transactionFacade.error()) { this.statusMessage = this.transactionFacade.error()!; return; }
-    this.clearSelection();
-    this.statusMessage = `Permanently deleted ${count} excluded transaction${count === 1 ? '' : 's'}.`;
+    this.deleteExcludedRows([...this.selectedTransactionIds]);
+  }
+
+  private deleteExcludedRows(ids: string[], amount?: string): void {
+    if (!ids.length || !this.requireTransactionScope(ids, 'deleting transactions')) return;
+    const count = ids.length;
+    const label = amount ? 'excluded transaction ' + amount : `${count} selected excluded transaction${count === 1 ? '' : 's'}`;
+    const warning = ids.some(id => this.documentCounts.has(id)) || !this.documents
+      ? '\n\nAttachments will also be removed. Original files outside TallyStick will be kept.' : '';
+    if (!window.confirm(`Permanently delete ${label}?${warning}\n\nThis cannot be undone.`)) return;
+    this.transactionFacade.deleteExcluded(ids);
+    const error = this.transactionFacade.error();
+    if (error) { this.statusTone = 'ERROR'; this.statusMessage = error; return; }
+    this.statusTone = 'SUCCESS';
+    this.statusMessage = `Permanently deleted ${label}.`;
     this.refresh();
   }
 
@@ -2383,12 +2456,7 @@ export class AppComponent {
   }
 
   deleteExcluded(transaction: Transaction): void {
-    if (!this.requireTransactionScope([transaction.id], 'deleting transactions')) return;
-    if (!window.confirm(`Permanently delete excluded transaction ${formatMoney(transaction.amount)}? This cannot be undone.`)) return;
-    this.transactionFacade.deleteExcluded([transaction.id]);
-    if (this.transactionFacade.error()) { this.statusMessage = this.transactionFacade.error()!; return; }
-    this.statusMessage = `Permanently deleted ${formatMoney(transaction.amount)}.`;
-    this.refresh();
+    this.deleteExcludedRows([transaction.id], formatMoney(transaction.amount));
   }
 
   money = formatMoney;

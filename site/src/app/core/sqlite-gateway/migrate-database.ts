@@ -1,3 +1,4 @@
+import { applySchema10Migration, SCHEMA_10_VERSION } from './schema-v10-migration';
 import type { Database } from 'sql.js';
 import { applySchema9Migration, SCHEMA_9_VERSION, validateSchema9Database } from './schema-v9-migration';
 import { CURRENT_SCHEMA_VERSION, SQLITE_MIGRATIONS, SQLITE_V3_MIGRATIONS, SQLITE_V4_MIGRATIONS, SQLITE_V5_MIGRATIONS } from './schema';
@@ -55,6 +56,7 @@ export function migrateDatabase(database: Database): void {
         applySchema9Migration(database);
         validateSchema9Database(database);
       }
+      if (version < SCHEMA_10_VERSION) applySchema10Migration(database);
       database.run('COMMIT');
     } catch (error) {
       database.run('ROLLBACK');

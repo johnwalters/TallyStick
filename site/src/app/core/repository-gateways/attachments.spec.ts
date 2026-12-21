@@ -14,6 +14,23 @@ import { SqliteAccountingRepository } from './sqlite-accounting.repository';
 
 for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepository]) {
   describe(implementation.name + ' attachments', () => {
+    it('unwraps pasted paths before deciding whether a folder is needed', () => {
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      const path = "/Volumes/External SSD 1TB/Taxes 2026/O'Brien receipt.pdf";
+      const preview = app.previewImport({
+        destinationAccountId: app.listAccounts()[0].id, fileName: 'receipts.csv', kind: 'CSV',
+        content: [
+          'Date,Description,Amount,Attachment,Attachment 2,Attachment 3',
+          `2026-01-01,Water,-10,'${path}',"'${path.replace("'", "'\\''")}'",'Receipts/Water.pdf'`,
+        ].join('\n'),
+      });
+      const entries = preview.rows[0].documents!;
+      expect(entries.map(item => item.location)).toEqual([path, path, 'Receipts/Water.pdf']);
+      expect(importIssue(entries[0])).toBe('');
+      expect(importIssue(entries[2])).toContain('folder');
+      app.discardImportPreview(preview.previewToken);
+    });
+
     it('reviews CSV and Excel attachments independently of financial data and retries atomically', async () => {
       const app = TestBed.inject(ACCOUNTING_APPLICATION);
       const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
@@ -28,7 +45,7 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       expect(entries[0].location).toBe('Résumé, 1.pdf');
       expect(importIssue(entries[0])).toContain('folder');
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Date','Description','Amount','Attachment'],['2026-01-01','Bill',-1,'/a b.pdf']]));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Date','Description','Amount','Attachment'],['2026-01-01','Bill',-1,"'/a b.pdf'"]]));
       const excel = app.previewImport({...source, kind: 'EXCEL', content: XLSX.write(wb, {type:'array',bookType:'xlsx'})});
       expect(excel.rows[0].documents).toEqual([{rowNumber:2,location:'/a b.pdf',mode:'managed'}]);
       app.discardImportPreview(excel.previewToken);
@@ -37,6 +54,8 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       const count = repo.transactions.size;
       entries[0].mode = 'skip';
       const commit = (dest = () => destinationAccountId) => app.commitDocumentImport(preview.previewToken, entries, dest);
+      tools.prepareBatch = async () => ({failedIndex: 0, reason: 'Missing receipt'});
+      await expectAsync(commit()).toBeRejectedWith(jasmine.objectContaining({index: 1, message: 'Missing receipt'}));
       tools.prepareBatch = async () => { throw new Error('failed copy'); };
       await expectAsync(commit()).toBeRejectedWithError('failed copy');
       tools.prepareBatch = async () => ({operationId:'one',items:[await tools.prepare(tools.session,'one','linked')]});
@@ -57,7 +76,9 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
           const now = new Date().toISOString();
           const doc = { id: crypto.randomUUID(), originalName: 'bill.pdf', mediaType: 'application/pdf', createdAtUtc: now, modifiedAtUtc: now };
           if (mode === 'managed') {
-            const content = TestBed.inject(ACCOUNTING_REPOSITORY).attachments.contents[0];
+            const graph = TestBed.inject(ACCOUNTING_REPOSITORY).attachments;
+            const id = crypto.randomUUID();
+            const content = { ...graph.contents[0], id, relativePath: managedPath(graph.storageId, 2026, id, 'pdf') };
             return { operationId: token, document: { ...doc, provider: 'managed', contentId: content.id }, content };
           }
           return { operationId: token, document: { ...doc, provider: 'file', filePath: '/private/bill.pdf' } };
@@ -93,12 +114,54 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
           { ...common, id: crypto.randomUUID(), provider: 'web', url: 'https://example.org/receipt' },
         );
         graph.documents.forEach((doc, displayOrder) => graph.links.push({ transactionId: first, documentId: doc.id, displayOrder }));
-        graph.links.push({ transactionId: second, documentId: graph.documents[0].id, displayOrder: 0, caption: 'Shared receipt' });
+        const id = crypto.randomUUID();
+        graph.contents.push({ ...graph.contents[0], id, relativePath: managedPath(graph.storageId, 2026, id, 'pdf') });
+        graph.documents.push({ ...common, id: crypto.randomUUID(), provider: 'managed', contentId: id });
+        graph.links.push({ transactionId: second, documentId: graph.documents[3].id, displayOrder: 0 });
       });
       expect(repo.getDatabaseRevision()).not.toBe(revision);
     });
 
-    it('preserves all three reports when one posted transaction loses its shared receipt', async () => {
+    it('deletes only selected Excluded rows, keeping independent copies', async () => {
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
+      const [first, second] = [...repo.transactions.keys()];
+      app.exclude([first], 'test');
+      const original = structuredClone(repo.attachments);
+      expect(() => app.deleteExcluded([first, second])).toThrowError(/Only Excluded/);
+      expect(repo.attachments).toEqual(original);
+      app.deleteExcluded([first]);
+      expect(repo.attachments.documents.map(d => d.id)).toEqual([original.documents[3].id]);
+      expect(repo.attachments.contents).toEqual([original.contents[1]]);
+      expect(repo.attachments.links.map(l => l.transactionId)).toEqual([second]);
+      app.exclude([second], 'test');
+      app.deleteExcluded([second]);
+      expect(repo.attachments).toEqual({ storageId: original.storageId, links: [], documents: [], contents: [] });
+      if (repo instanceof SqliteAccountingRepository) {
+        const db = new SqliteDatabaseGateway();
+        const reopened = new SqliteAccountingRepository(db);
+        await reopened.initialize(repo.exportDatabaseBytes());
+        expect(reopened.attachments).toEqual(repo.attachments);
+        expect(reopened.transactions.size).toBe(0);
+        db.close();
+      }
+    });
+
+    it('preserves a replacement with identical bytes', async () => {
+      const app = TestBed.inject(ACCOUNTING_APPLICATION);
+      const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
+      const [first, second] = [...repo.transactions.keys()];
+      const service = app.attachments!;
+      await service.change(service.context(), { action:'replace', transactionId: second,
+        documentId:repo.attachments.documents[3].id, selectionToken:'other' });
+      app.exclude([first], 'test');
+      app.deleteExcluded([first]);
+      expect(repo.attachments.documents.length).toBe(1);
+      expect(repo.attachments.contents.length).toBe(1);
+      expect((await service.list([second])).length).toBe(1);
+    });
+
+    it('preserves all three reports when one posted transaction loses its receipt', async () => {
       const app = TestBed.inject(ACCOUNTING_APPLICATION);
       const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
       const [first,second] = [...repo.transactions.keys()];
@@ -117,48 +180,51 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       expect(before.profit.netProfitMinor).not.toBe(0n);
       const service = app.attachments!;
       const documentId = repo.attachments.documents[0].id;
-      await service.change(service.context(), {action:'detach',transactionIds:[first],documentId});
+      await service.change(service.context(), {action:'detach',transactionId: first,documentId});
       expect(reports()).toEqual(before);
-      expect((await service.list([second]))[0].document.id).toBe(documentId);
+      expect((await service.list([second]))[0].document.id).not.toBe(documentId);
     });
 
-    it('shares one statement, changes only selected associations and audits without paths', async () => {
+    it('changes only the owning transaction and audits without paths', async () => {
       const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
       const app = TestBed.inject(ACCOUNTING_APPLICATION);
       const service = app.attachments!;
       const [first, second] = [...repo.transactions.keys()];
       const original = structuredClone(repo.transactions);
       const start = repo.audit.length;
-      const shared = repo.attachments.documents[0].id;
-      await service.change(service.context(), { action: 'attach', transactionIds: [first, second], selectionToken: 'private', mode: 'linked' });
+      const firstDoc = repo.attachments.documents[0].id;
+      const secondDoc = repo.attachments.documents[3].id;
+      await expectAsync(service.change(service.context(), { action: 'detach', transactionId: first, documentId: secondDoc })).toBeRejected();
+      await service.change(service.context(), { action: 'attach', transactionId: first, selectionToken: 'private', mode: 'linked' });
       const added = (await service.list([first])).at(-1)!.document.id;
-      expect((await service.list([second])).at(-1)!.document.id).toBe(added);
-      await service.change(service.context(), { action: 'relink', transactionIds: [first], documentId: added, selectionToken: 'private' });
+      expect((await service.list([second])).at(-1)!.document.id).toBe(secondDoc);
+      await service.change(service.context(), { action: 'relink', transactionId: first, documentId: added, selectionToken: 'private' });
       expect((await service.list([first])).at(-1)!.document.id).not.toBe(added);
-      expect((await service.list([second])).at(-1)!.document.id).toBe(added);
-      await service.change(service.context(), { action: 'replace', transactionIds: [first], documentId: shared, selectionToken: 'private' });
-      expect((await service.list([first]))[0].document.id).not.toBe(shared);
-      expect((await service.list([second]))[0].document.id).toBe(shared);
-      await service.change(service.context(), { action: 'detach', transactionIds: [second], documentId: shared });
+      expect((await service.list([second])).at(-1)!.document.id).toBe(secondDoc);
+      await service.change(service.context(), { action: 'replace', transactionId: first, documentId: firstDoc, selectionToken: 'private' });
+      expect((await service.list([first]))[0].document.id).not.toBe(firstDoc);
+      expect((await service.list([second]))[0].document.id).toBe(secondDoc);
+      await service.change(service.context(), { action: 'detach', transactionId: second, documentId: secondDoc });
       expect(repo.attachments.contents.length).toBe(1);
       expect(repo.transactions).toEqual(original);
       const events = repo.audit.slice(start);
-      expect(events.map(e => e.operation)).toEqual(['ATTACHMENT_ATTACH','ATTACHMENT_ATTACH','ATTACHMENT_RELINK','ATTACHMENT_REPLACE','ATTACHMENT_DETACH']);
+      expect(events.map(e => e.operation)).toEqual(['ATTACHMENT_ATTACH','ATTACHMENT_RELINK','ATTACHMENT_REPLACE','ATTACHMENT_DETACH']);
       expect(JSON.stringify(events)).not.toContain('private');
-      expect(events[4].before).toEqual({ documentId: shared });
-      expect(events[4].entityId).toBe(second);
-      const expected = await service.list([first, second]);
+      expect(events[3].before).toEqual({ documentId: secondDoc });
+      expect(events[3].entityId).toBe(second);
+      const expected = await service.list([first]);
       app.postWithCategory(first, app.listChartAccounts()[0].id);
       app.undo([first]);
       app.exclude([second], 'test');
-      expect(() => app.deleteExcluded([second])).toThrowError(/attached documents/);
+      app.deleteExcluded([second]);
+      expect(repo.attachments.documents.some(doc => doc.id === added)).toBeFalse();
       expect(await service.list([first, second])).toEqual(expected);
       if (repo instanceof SqliteAccountingRepository) {
         const db = new SqliteDatabaseGateway();
         const reopened = new SqliteAccountingRepository(db);
         await reopened.initialize(repo.exportDatabaseBytes());
         expect(reopened.attachments).toEqual(repo.attachments);
-        expect(reopened.audit.filter(e => e.operation.startsWith('ATTACHMENT_')).length).toBe(5);
+        expect(reopened.audit.filter(e => e.operation.startsWith('ATTACHMENT_')).length).toBe(3);
         db.close();
       }
     });
@@ -170,7 +236,7 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       const finish = spyOn(storage, 'finish').and.callThrough();
       const initial = structuredClone(repo.attachments);
       const count = repo.audit.length;
-      const request = { action: 'attach', transactionIds: [...repo.transactions.keys()], selectionToken: 'receipt', mode: 'managed' } as const;
+      const request = { action: 'attach', transactionId: [...repo.transactions.keys()][0], selectionToken: 'receipt', mode: 'managed' } as const;
       await expectAsync(service.change({ ...service.context(), bookSession: 'other' }, request)).toBeRejected();
       expect(finish).not.toHaveBeenCalled();
       const pending = service.change(service.context(), request);
@@ -187,7 +253,7 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       expect(repo.audit.length).toBe(count);
     });
 
-    it('preserves shared documents through ordinary saves, portable restore and reopening', async () => {
+    it('preserves independent documents through ordinary saves, portable restore and reopening', async () => {
       const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
       const app = TestBed.inject(ACCOUNTING_APPLICATION);
       const expected = structuredClone(repo.attachments);
@@ -210,6 +276,8 @@ for (const implementation of [InMemoryAccountingRepository, SqliteAccountingRepo
       const repo = TestBed.inject(ACCOUNTING_REPOSITORY);
       const original = structuredClone(repo.attachments);
       for (const change of [
+        () => repo.attachments.links[3].documentId = repo.attachments.links[0].documentId,
+        () => Object.assign(repo.attachments.documents[3], {contentId: repo.attachments.contents[0].id}),
         () => repo.attachments.links.push(repo.attachments.links[0]),
         () => repo.attachments.documents.pop(),
         () => repo.attachments.contents.pop(),

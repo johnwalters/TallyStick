@@ -6,7 +6,7 @@ describe('Document panel', () => {
     const fixture = TestBed.createComponent(DocumentPanel);
     const panel = fixture.componentInstance;
     fixture.componentRef.setInput('service', { list: async () => [] });
-    fixture.componentRef.setInput('rows', [{ id: 'one', state: 'POSTED', amount: { minorUnits: 100n, currency:'USD' } }]);
+    fixture.componentRef.setInput('row', { id: 'one', state: 'POSTED', amount: { minorUnits: 100n, currency:'USD' } });
     fixture.detectChanges();
     await fixture.whenStable();
     const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;

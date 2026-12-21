@@ -1,9 +1,7 @@
 <dialog #dialog aria-labelledby="documents-title" (cancel)="$event.preventDefault(); close()">
   <header><h2 id="documents-title">Attachments</h2><button type="button" (click)="close()" [disabled]="busy">Close</button></header>
-  @if (rows.length === 1) {
-    <h3>{{ rows[0].payee || rows[0].description }}</h3>
-    <p>{{ rows[0].postingDate }} · {{ money(rows[0].amount) }} · {{ rows[0].state }}</p>
-  } @else { <p>Add a shared document to {{ rows.length }} transactions.</p> }
+  <h3>{{ row.payee || row.description }}</h3>
+  <p>{{ row.postingDate }} · {{ money(row.amount) }} · {{ row.state }}</p>
   @if (error) { <p role="alert">{{ error }}</p> }
   <fieldset [disabled]="busy">
     @if (!readOnly) {
@@ -15,29 +13,27 @@
         <button [disabled]="!url.trim()" (click)="save('web', webTarget)">{{ webTarget ? 'Replace link' : 'Add link' }}</button>
         @if (webTarget) { <button (click)="webTarget = undefined; url = ''">Cancel relink</button> }
       </section>
-    } @else { <button (click)="edit.emit(rows[0])">Go to transaction</button> }
-    @if (rows.length === 1) {
-      @for (entry of documents; track entry.document.id) {
-        <article>
-          <strong>{{ entry.document.originalName }}</strong>
-          <p>{{ entry.document.provider === 'managed' ? 'Managed · included in backups' : entry.document.provider === 'web' ? 'Web · internet required' : 'Linked · original required' }}</p>
-          @if (entry.document.provider === 'file') { <p>{{ entry.document.filePath }}</p> }
-          @if (entry.document.provider === 'web') { <p>{{ entry.document.url }}</p> }
-          <p>@if (entry.size !== undefined) { {{ entry.size }} bytes · } Used by {{ entry.shared }} {{ entry.shared === 1 ? 'transaction' : 'transactions' }}</p>
-          @if (!entry.document.mediaType.includes('spreadsheet')) { <button (click)="view(entry.document,'preview')">Preview</button> }
-          <button (click)="view(entry.document,'open')">{{ entry.document.provider === 'web' ? 'Open in browser' : 'Open externally' }}</button>
-          @if (entry.document.provider !== 'web') { <button (click)="view(entry.document,'reveal')">Reveal in Finder</button> }
-          @if (!readOnly) {
-            @if (entry.document.provider === 'file') {
-              <button (click)="save('copy',entry.document)">Save a copy with this book</button>
-              <button (click)="save('relink',entry.document)">Relink</button>
-            }
-            @if (entry.document.provider === 'web') { <button (click)="webTarget = entry.document; url = entry.document.url">Relink</button> }
-            <button (click)="save('replace',entry.document)">Replace</button>
-            <button class="remove" (click)="save('detach',entry.document)">Remove from transaction</button>
+    } @else { <button (click)="edit.emit(row)">Go to transaction</button> }
+    @for (entry of documents; track entry.document.id) {
+      <article>
+        <strong>{{ entry.document.originalName }}</strong>
+        <p>{{ entry.document.provider === 'managed' ? 'Managed · included in backups' : entry.document.provider === 'web' ? 'Web · internet required' : 'Linked · original required' }}</p>
+        @if (entry.document.provider === 'file') { <p>{{ entry.document.filePath }}</p> }
+        @if (entry.document.provider === 'web') { <p>{{ entry.document.url }}</p> }
+        @if (entry.size !== undefined) { <p>{{ entry.size }} bytes</p> }
+        @if (!entry.document.mediaType.includes('spreadsheet')) { <button (click)="view(entry.document,'preview')">Preview</button> }
+        <button (click)="view(entry.document,'open')">{{ entry.document.provider === 'web' ? 'Open in browser' : 'Open externally' }}</button>
+        @if (entry.document.provider !== 'web') { <button (click)="view(entry.document,'reveal')">Reveal in Finder</button> }
+        @if (!readOnly) {
+          @if (entry.document.provider === 'file') {
+            <button (click)="save('copy',entry.document)">Save a copy with this book</button>
+            <button (click)="save('relink',entry.document)">Relink</button>
           }
-        </article>
-      } @empty { <p>No documents attached.</p> }
-    }
+          @if (entry.document.provider === 'web') { <button (click)="webTarget = entry.document; url = entry.document.url">Relink</button> }
+          <button (click)="save('replace',entry.document)">Replace</button>
+          <button class="remove" (click)="save('detach',entry.document)">Remove from transaction</button>
+        }
+      </article>
+    } @empty { <p>No documents attached.</p> }
   </fieldset>
 </dialog>

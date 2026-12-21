@@ -30,7 +30,7 @@ async function fixture(t: TestContext) {
   return { base, receipt, host, graph, prepare, save, reopen, root };
 }
 
-test('publishes distinct same-name files, verifies streamed copies and reuses identical bytes', async t => {
+test('publishes distinct same-name files, verifies streamed copies and isolates identical bytes', async t => {
   const { base, receipt, host, graph, prepare, save } = await fixture(t);
   const first = await prepare(receipt);
   save(first);
@@ -38,7 +38,7 @@ test('publishes distinct same-name files, verifies streamed copies and reuses id
   const stored = join(base, first.content!.relativePath);
   assert.deepEqual(await readFile(stored), await readFile(receipt));
   const same = await prepare(receipt);
-  assert.equal(same.content!.id, first.content!.id);
+  assert.notEqual(same.content!.id, first.content!.id);
   assert.notEqual(same.document.id, first.document.id);
   save(same);
   await host.finish(host.session, same.operationId);
@@ -46,12 +46,13 @@ test('publishes distinct same-name files, verifies streamed copies and reuses id
   const other = await prepare(receipt);
   save(other);
   await host.finish(host.session, other.operationId);
-  assert.equal(graph.contents.length, 2);
-  assert.equal((await readdir(dirname(stored))).length, 2);
+  assert.equal(graph.contents.length, 3);
+  assert.equal((await readdir(dirname(stored))).length, 3);
   await rm(receipt);
   assert.equal(await host.verify(host.session, first.document.id), 'verified');
   await rm(stored);
-  assert.equal(await host.verify(host.session, same.document.id), 'missing');
+  assert.equal(await host.verify(host.session, first.document.id), 'missing');
+  assert.equal(await host.verify(host.session, same.document.id), 'verified');
 });
 
 test('replays staged operations on either side of commit, preserving committed and unrelated files', async t => {
@@ -154,13 +155,16 @@ test('import approval precedes access, rollback cleans all files and retry share
   for (const location of ['../file.pdf','/tmp/../file.pdf','file:///tmp/file.pdf','http://example.org']) {
     await assert.rejects(host.prepareBatch(host.session, [{...first, location}], async () => assert.fail()), /Row 2/);
   }
-  await assert.rejects(host.prepareBatch(host.session, [first,second], approve), /Row 3/);
+  await assert.rejects(host.prepareBatch(host.session, [first,second], approve), {
+    index: 1, message: /Row 3 .*File not found/,
+  });
   assert.equal(host.busy, false);
   assert.deepEqual(await readdir(join(root,'.staging')), []);
   assert.deepEqual(await readdir(join(root,String(new Date().getUTCFullYear()))), []);
   const batch = await host.prepareBatch(host.session, [first,{...first,rowNumber:4},{...second,mode:'retain'}],
     async paths => {assert.deepEqual(paths,[receipt]); return true;});
-  assert.equal(batch.items[0].document.id,batch.items[1].document.id);
+  assert.notEqual(batch.items[0].content!.id, batch.items[1].content!.id);
+  assert.notEqual(batch.items[0].document.id,batch.items[1].document.id);
   assert.equal(batch.items[2].document.provider,'file');
   await host.finish(host.session,batch.operationId);
 });

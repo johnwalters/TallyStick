@@ -1,9 +1,11 @@
+import { removeDeletedCopies } from './deleted-attachments';
 import { databaseAttachments } from '../app/core/sqlite-gateway/schema-v9-migration';
 import { ATTACHMENTS_ENABLED } from '../shared/attachment-release';
 import { inspectFile } from './attachment-files';
 import { viewReceipt, closeReceipt, display } from './receipt-viewer';
 import { backupFilters, restoreWithApproval } from './archive-dialogs';
 import type { Progress } from './archive-zip';
+import { ImportAttachmentError } from '../shared/attachments';
 import { AttachmentStore } from './attachment-store';
 import { chooseBook, recoverDatabase } from './book-dialogs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions } from 'electron';
@@ -89,7 +91,8 @@ async function openDatabase(): Promise<boolean> {
       if (!await recoverDatabase(databaseLifecycle, error, dialog, path.join(app.getPath('userData'), 'tallystick.sqlite'), app.getPath('documents'))) return false;
     }
   }
-  const { file: selectedPath, bytes } = startup;
+  const { file: selectedPath } = startup;
+  let { bytes } = startup;
   initializing = !bytes;
   if (bytes) {
     databaseLifecycle.validateDatabase(bytes);
@@ -99,9 +102,10 @@ async function openDatabase(): Promise<boolean> {
       // run a migration. This keeps the original bytes recoverable even if a
       // later migration or host write fails during startup.
       await databaseLifecycle.inspectArchive(safetyBackup.path);
+      bytes = await databaseLifecycle.upgradeAttachments(bytes);
     }
   }
-  databaseStore ??= new SqliteHostStore(sql);
+  databaseStore ??= new SqliteHostStore(sql, removeDeletedCopies);
   databaseStore.open(bytes, selectedPath);
   return true;
 }
@@ -413,7 +417,11 @@ ipcMain.handle('documents', async (event, action: string, ...args: string[]) => 
           if (response !== 1) return false;
         }
         return true;
+      }).catch(error => {
+        if (error instanceof ImportAttachmentError) return { failedIndex: error.index, reason: error.message };
+        throw error;
       });
+      if ('failedIndex' in result) return result;
       pendingStore = host;
       return result;
     }
@@ -532,17 +540,13 @@ void app.whenReady().then(async () => {
         await wait();
         const input = document.querySelector<HTMLInputElement>('.transaction-file-input')!;
         const transfer = new DataTransfer();
-        transfer.items.add(new File(['Date,Description,Amount,Attachment\n2026-02-03,Smoke receipt,-12,"' + location + '"\n2026-02-04,Linked receipt,-1,"' + location + '"'], 'proof.csv'));
+        transfer.items.add(new File([`Date,Description,Amount,Attachment\n2026-02-03,Smoke receipt,-12,'${location}'\n2026-02-04,Web receipt,-1,https://example.org/receipt.pdf`], 'proof.csv'));
         input.files = transfer.files;
         input.dispatchEvent(new Event('change'));
         await wait();
-        const actions = document.querySelectorAll<HTMLSelectElement>('select[aria-label="Attachment action"]');
-        if (actions.length !== 2 || !Array.from(actions).every(action => action.value === 'managed')) {
-          throw new Error('Local paths should default to managed copies.');
-        }
-        actions[1].value = 'linked';
-        actions[1].dispatchEvent(new Event('change'));
-        await wait();
+        const preview = document.querySelector('.import-attachments')!;
+        if (preview.querySelector('select,button') || !preview.textContent?.includes('synthetic.pdf') ||
+            !preview.textContent.includes('https://example.org/receipt.pdf')) throw new Error('Unexpected attachment preview.');
         button('Commit to Pending')!.click();
         for (let attempt = 0; attempt < 50; attempt++) {
           await wait();
@@ -554,10 +558,10 @@ void app.whenReady().then(async () => {
       if (!imported) throw new Error('Renderer document import failed.');
       await fs.unlink(file);
       const docs = databaseAttachments(requireDatabase()).documents;
-      const linked = docs.find(doc => doc.provider === 'file')!;
+      const linked = docs.find(doc => doc.provider === 'web');
       const managed = docs.find(doc => doc.provider === 'managed')!;
-      if (await host.verify(host.session, linked.id) !== 'missing' || await host.verify(host.session, managed.id) !== 'verified') {
-        throw new Error('Missing original was not distinguished from managed copy.');
+      if (linked?.url !== 'https://example.org/receipt.pdf' || await host.verify(host.session, managed.id) !== 'verified') {
+        throw new Error('Expected a saved web link and a readable copy after removing the original.');
       }
       console.log('Renderer import, paperclip count and unavailable original passed.');
       const manager = requireDatabaseLifecycle();

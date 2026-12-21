@@ -17,7 +17,7 @@ export type AttachmentDocument = AttachmentLocator & {
   mediaType: string;
   createdAtUtc: string;
   modifiedAtUtc: string;
-  // Managed documents take size and digest from the shared content record.
+  // Managed documents take size and digest from their content record.
   byteCount?: number;
   sha256?: string;
 };
@@ -92,14 +92,14 @@ function validateSizeAndHash(size?: number, hash?: string): void {
 }
 
 // The native host, portable recovery and both repositories enforce the same graph.
-export function validateAttachments(graph: AttachmentGraph, transactions: ReadonlySet<string>): void {
+export function validateAttachments(graph: AttachmentGraph, transactions: ReadonlySet<string>, legacy = false): void {
   requireValid(graph && uuid(graph.storageId) && Array.isArray(graph.contents) &&
     Array.isArray(graph.documents) && Array.isArray(graph.links), 'metadata');
   fields(graph, ['storageId', 'contents', 'documents', 'links']);
   const contents = new Set<string>();
   const hashes = new Set<string>();
   for (const item of graph.contents) {
-    requireValid(item && uuid(item.id) && !contents.has(item.id) && !hashes.has(item.sha256), 'content identity');
+    requireValid(item && uuid(item.id) && !contents.has(item.id) && (!legacy || !hashes.has(item.sha256)), 'content identity');
     fields(item, ['id', 'relativePath', 'byteCount', 'sha256']);
     validateSizeAndHash(item.byteCount, item.sha256);
     requireValid(text(item.relativePath), 'path');
@@ -111,6 +111,7 @@ export function validateAttachments(graph: AttachmentGraph, transactions: Readon
   }
 
   const documents = new Set<string>();
+  const usedContents = new Set<string>();
   for (const doc of graph.documents) {
     requireValid(doc && uuid(doc.id) && !documents.has(doc.id), 'document identity');
     fields(doc, ['id', 'provider', 'originalName', 'mediaType', 'createdAtUtc', 'modifiedAtUtc',
@@ -120,6 +121,8 @@ export function validateAttachments(graph: AttachmentGraph, transactions: Readon
       doc.modifiedAtUtc >= doc.createdAtUtc, 'timestamp');
     requireValid(['contentId', 'filePath', 'url'].filter(key => key in doc).length === 1, 'locator');
     if (doc.provider === 'managed') {
+      requireValid(legacy || !usedContents.has(doc.contentId), 'content owner');
+      usedContents.add(doc.contentId);
       requireValid(contents.has(doc.contentId) && doc.byteCount === undefined && doc.sha256 === undefined, 'managed reference');
     } else {
       if (doc.byteCount !== undefined) requireValid(Number.isSafeInteger(doc.byteCount) && doc.byteCount >= 0, 'byte count');
@@ -144,7 +147,7 @@ export function validateAttachments(graph: AttachmentGraph, transactions: Readon
     requireValid(link && text(link.transactionId) && transactions.has(link.transactionId) &&
       documents.has(link.documentId), 'link target');
     fields(link, ['transactionId', 'documentId', 'displayOrder', 'caption']);
-    const pair = JSON.stringify([link.transactionId, link.documentId]);
+    const pair = legacy ? JSON.stringify([link.transactionId, link.documentId]) : link.documentId;
     requireValid(!pairs.has(pair) && Number.isSafeInteger(link.displayOrder) && link.displayOrder >= 0 &&
       (link.caption === undefined || typeof link.caption === 'string'), 'link');
     pairs.add(pair);
@@ -173,6 +176,8 @@ export interface ImportDocument {
   mode: string;
 }
 
+export const folderRequired = 'Choose the statement folder to resolve this relative path.';
+
 export function importIssue({location, mode}: ImportDocument): string {
   if (mode === 'skip') return '';
   if (!location || /[\x00-\x1f\\\u202a-\u202e\u2066-\u2069]/.test(location)) return 'Select a valid location.';
@@ -184,13 +189,22 @@ export function importIssue({location, mode}: ImportDocument): string {
     return mode === 'linked' ? '' : 'Use a web link.';
   }
   if (/^[a-z][\w+.-]*:|^\/\//i.test(location) || location.split('/').includes('..')) return 'Choose a local file or HTTPS link.';
-  if (!location.startsWith('/')) return 'Choose the statement folder to resolve this relative path.';
+  const name = location.split('/').pop()!;
+  if (!/^.+\.(pdf|jpe?g|png|xlsx)$/i.test(name)) {
+    const reason = /\.csv$/i.test(name) ? 'CSV files can import transactions but cannot be attached as receipts.' : 'This attachment type is unsupported.';
+    return reason + ' Choose Locate file to select a PDF, JPEG, PNG or XLSX, or Skip attachment to import without it.';
+  }
+  if (!location.startsWith('/')) return folderRequired;
   return ['managed','linked','retain'].includes(mode) ? '' : 'Select how to save this document.';
+}
+
+export class ImportAttachmentError extends Error {
+  constructor(readonly index: number, message: string) { super(message); }
 }
 
 export interface DocumentTools extends AttachmentStorage {
   pickImportPath(folder: boolean): Promise<string | undefined>;
-  prepareBatch(session: string, entries: ImportDocument[]): Promise<{operationId: string; items: PreparedAttachment[]}>;
+  prepareBatch(session: string, entries: ImportDocument[]): Promise<{operationId: string; items: PreparedAttachment[]} | { failedIndex: number; reason: string }>;
   chooseFiles(): Promise<{ selectionToken: string; name: string }[]>;
   web(url: string): Promise<string>;
   copy(documentId: string): Promise<string>;

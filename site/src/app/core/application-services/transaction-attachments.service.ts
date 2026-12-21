@@ -26,15 +26,13 @@ export class TransactionAttachments implements AttachmentCommands {
   async list(transactionIds: readonly string[]) {
     const wanted = new Set(transactionIds);
     const graph = this.repo.attachments;
-    const shared = new Map<string, number>();
-    for (const link of graph.links) shared.set(link.documentId, (shared.get(link.documentId) ?? 0) + 1);
     const sizes = new Map(graph.contents.map(c => [c.id, c.byteCount]));
     const docs = new Map(graph.documents.map(doc => [doc.id, doc]));
     return structuredClone(graph.links.filter(link => wanted.has(link.transactionId))
       .sort((a, b) => a.transactionId.localeCompare(b.transactionId) || a.displayOrder - b.displayOrder)
       .map(link => {
         const document = docs.get(link.documentId)!;
-        return { link, document, shared: shared.get(link.documentId)!, size: document.provider === 'managed' ? sizes.get(document.contentId) : document.byteCount };
+        return { link, document, size: document.provider === 'managed' ? sizes.get(document.contentId) : document.byteCount };
       }));
   }
 
@@ -46,21 +44,21 @@ export class TransactionAttachments implements AttachmentCommands {
   async change(input: AttachmentContext, request: AttachmentChange) {
     const context = structuredClone(input);
     const change = structuredClone(request);
-    const ids = new Set(change.transactionIds);
-    if (!ids.size || ids.size !== change.transactionIds.length || !['attach','detach','replace','relink'].includes(change.action)) {
-      throw new Error('Choose each transaction once.');
+    const { transactionId } = change;
+    if (!transactionId || !['attach','detach','replace','relink'].includes(change.action)) {
+      throw new Error('Choose one transaction.');
     }
     const check = () => {
       if (context.bookSession !== this.storage.session || context.expectedRevision !== this.repo.getDatabaseRevision()) {
         throw new Error('The book changed. Refresh the transaction and try again.');
       }
-      if (change.transactionIds.some(id => !this.repo.transactions.has(id))) throw new Error('Transaction no longer exists.');
+      if (!this.repo.transactions.has(transactionId)) throw new Error('Transaction no longer exists.');
     };
     check();
     const graph = this.repo.attachments;
     const previous = change.action === 'attach' ? undefined : graph.documents.find(doc => doc.id === change.documentId);
-    const selected = graph.links.filter(link => ids.has(link.transactionId) && link.documentId === previous?.id);
-    if (change.action !== 'attach' && (!previous || selected.length !== ids.size)) throw new Error('Refresh the document list.');
+    const selected = graph.links.find(link => transactionId === link.transactionId && link.documentId === previous?.id);
+    if (change.action !== 'attach' && (!previous || !selected)) throw new Error('Refresh the document list.');
     if (change.action === 'relink' && previous?.provider === 'managed') throw new Error('Use Replace for a managed document.');
     const mode = change.action === 'relink' ? 'linked' : change.action === 'replace'
       ? change.mode ?? (previous?.provider === 'managed' ? 'managed' : 'linked')
@@ -78,21 +76,23 @@ export class TransactionAttachments implements AttachmentCommands {
       this.repo.transaction(() => {
         const current = this.repo.attachments;
         const content = prepared?.content;
-        if (content && !current.contents.some(item => item.id === content.id)) current.contents.push(content);
+        if (previous) {
+          current.documents = current.documents.filter(doc => doc.id !== previous.id);
+          if (previous.provider === 'managed') current.contents = current.contents.filter(item => item.id !== previous.contentId);
+        }
+        if (content) current.contents.push(content);
         if (next) current.documents.push(next);
         if (change.action === 'detach') {
-          current.links = current.links.filter(link => link.documentId !== change.documentId || !ids.has(link.transactionId));
+          current.links = current.links.filter(link => link.documentId !== change.documentId);
         } else if (change.action === 'attach') {
-          const orders = new Map<string, number>();
-          for (const link of current.links) orders.set(link.transactionId, Math.max(orders.get(link.transactionId) ?? 0, link.displayOrder + 1));
-          for (const transactionId of ids) current.links.push({ transactionId, documentId: next!.id, displayOrder: orders.get(transactionId) ?? 0 });
+          const displayOrder = current.links.reduce((order, link) =>
+            link.transactionId === transactionId ? Math.max(order, link.displayOrder + 1) : order, 0);
+          current.links.push({ transactionId, documentId: next!.id, displayOrder });
         } else {
-          for (const link of current.links) {
-            if (ids.has(link.transactionId) && link.documentId === change.documentId) link.documentId = next!.id;
-          }
+          current.links.find(link => link.documentId === change.documentId)!.documentId = next!.id;
         }
-        for (const entityId of ids) this.repo.audit.push({
-          id: crypto.randomUUID(), entityType: 'Transaction', entityId, timestampUtc, correlationId,
+        this.repo.audit.push({
+          id: crypto.randomUUID(), entityType: 'Transaction', entityId: transactionId, timestampUtc, correlationId,
           operation: 'ATTACHMENT_' + change.action.toUpperCase(),
           before: previous && { documentId: previous.id }, after: next && { documentId: next.id },
         });

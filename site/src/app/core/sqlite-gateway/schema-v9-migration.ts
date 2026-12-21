@@ -4,7 +4,7 @@ import { validateSchema8Database } from './schema-v8-migration';
 
 export const SCHEMA_9_VERSION = 9;
 
-const tables = [
+export const attachmentTables = [
   `CREATE TABLE attachment_book (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
     storage_id TEXT NOT NULL UNIQUE
@@ -44,7 +44,7 @@ const tables = [
 
 export function applySchema9Migration(database: Database): void {
   validateSchema8Database(database);
-  for (const sql of tables) database.run(sql);
+  for (const sql of attachmentTables) database.run(sql);
   database.run('INSERT INTO attachment_book VALUES (1, ?)', [newAttachmentGraph().storageId]);
   database.run('UPDATE schema_version SET version = ?', [SCHEMA_9_VERSION]);
 }
@@ -70,7 +70,7 @@ export function readAttachments(query: Query): AttachmentGraph {
 export function validateSchema9Database(database: Database): void {
   validateSchema8Database(database, SCHEMA_9_VERSION);
   // Require the versioned DDL, including locator checks, unique keys and FKs.
-  for (const sql of tables) {
+  for (const sql of attachmentTables) {
     const name = sql.split(' ')[2];
     const actual = database.exec(`SELECT sql FROM sqlite_master WHERE type='table' AND name='${name}'`)[0]?.values[0]?.[0];
     if (actual !== sql) throw new Error('Invalid schema 9 attachment table: ' + name);
@@ -80,7 +80,7 @@ export function validateSchema9Database(database: Database): void {
   if (graph.links.length) {
     for (const [id] of database.exec('SELECT id FROM transaction_record')[0]?.values ?? []) ids.add(String(id));
   }
-  validateAttachments(graph, ids);
+  validateAttachments(graph, ids, true);
 }
 
 export function databaseAttachments(database: Database): AttachmentGraph {

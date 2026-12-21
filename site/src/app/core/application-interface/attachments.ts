@@ -14,9 +14,9 @@ export interface AttachmentContext {
 }
 
 export type AttachmentChange =
-  | { action: 'attach'; transactionIds: readonly string[]; selectionToken: string; mode: 'managed' | 'linked' }
-  | { action: 'replace' | 'relink'; mode?: 'managed' | 'linked'; transactionIds: readonly string[]; documentId: string; selectionToken: string }
-  | { action: 'detach'; transactionIds: readonly string[]; documentId: string };
+  | { action: 'attach'; transactionId: string; selectionToken: string; mode: 'managed' | 'linked' }
+  | { action: 'replace' | 'relink'; mode?: 'managed' | 'linked'; transactionId: string; documentId: string; selectionToken: string }
+  | { action: 'detach'; transactionId: string; documentId: string };
 
 // Optional capability until storage, recovery and host authorization ship.
 export interface AttachmentCommands {
@@ -27,7 +27,7 @@ export interface AttachmentCommands {
   web(url: string): Promise<string>;
   copy(documentId: string): Promise<string>;
   view(documentId: string, action: 'preview' | 'open' | 'reveal'): Promise<void>;
-  list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument; shared: number; size?: number }[]>;
+  list(transactionIds: readonly string[]): Promise<readonly { link: AttachmentLink; document: AttachmentDocument; size?: number }[]>;
   change(context: AttachmentContext, change: AttachmentChange): Promise<DatabaseRevision>;
   verify(documentId: string): Promise<'verified' | 'changed' | 'missing' | 'unavailable'>;
 }

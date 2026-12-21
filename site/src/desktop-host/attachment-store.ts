@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import {
-  ImportDocument, importIssue, AttachmentCheck, AttachmentDocument, AttachmentGraph, AttachmentStorage,
+  ImportDocument, ImportAttachmentError, importIssue, AttachmentCheck, AttachmentDocument, AttachmentGraph, AttachmentStorage,
   managedPath, ManagedContent, PreparedAttachment, validateAttachments,
 } from '../shared/attachments';
 import { AttachmentFileError, inspectFile } from './attachment-files';
@@ -122,19 +122,11 @@ export class AttachmentStore implements AttachmentStorage {
           await syncDirectory(staging);
           const copy = await inspectFile(stage);
           if (copy.byteCount !== byteCount || copy.sha256 !== sha256) throw new Error('Copy verification failed.');
-          content = this.book(session).contents.find(item => item.sha256 === sha256);
-          if (content) {
-            const existing = await inspectFile(await this.location(content));
-            if (existing.sha256 !== sha256 || existing.byteCount !== content.byteCount) {
-              throw new AttachmentFileError('The stored copy has changed. Recover it before reusing it.');
-            }
-          } else {
-            content = { id: operationId, relativePath, byteCount, sha256 };
-            const folder = await directory(await this.root(), year, true);
-            // Exclusive publication. The second name of this inode is the recovery journal.
-            await link(stage, join(folder, basename(relativePath)));
-            await syncDirectory(folder);
-          }
+          content = { id: operationId, relativePath, byteCount, sha256 };
+          const folder = await directory(await this.root(), year, true);
+          // Exclusive publication. The second name of this inode is the recovery journal.
+          await link(stage, join(folder, basename(relativePath)));
+          await syncDirectory(folder);
           document = { ...common, originalName, mediaType, provider: 'managed', contentId: content.id };
         } else {
           const { mediaType, byteCount, sha256 } = await inspectFile(choice.file);
@@ -147,6 +139,10 @@ export class AttachmentStore implements AttachmentStorage {
     } catch (error) {
       await this.finish(session, operationId).catch(() => undefined);
       if (error instanceof AttachmentFileError) throw error;
+      const failure = error as NodeJS.ErrnoException;
+      if ('file' in choice && failure.code === 'ENOENT' && failure.path === choice.file) {
+        throw new AttachmentFileError('File not found. Check that the drive is connected.');
+      }
       throw new Error('Cannot save this attachment. Check the location, file type, permissions and available disk space.');
     }
   }
@@ -164,12 +160,11 @@ export class AttachmentStore implements AttachmentStorage {
     const operationId = randomUUID();
     const batch: string[] = [];
     const items: PreparedAttachment[] = [];
-    const shared = new Map<string, PreparedAttachment>();
-    const hashes = new Map<string, ManagedContent>();
-    for (const {rowNumber, location, mode} of entries) {
-      const key = mode + ':' + location;
+    const byRow = new Map<string, PreparedAttachment>();
+    for (const [index, {rowNumber, location, mode}] of entries.entries()) {
+      const key = rowNumber + ":" + mode + ':' + location;
       try {
-        let item = shared.get(key);
+        let item = byRow.get(key);
         if (!item) {
           if (mode === 'retain') {
             const now = new Date().toISOString();
@@ -184,20 +179,16 @@ export class AttachmentStore implements AttachmentStorage {
             item = await this.prepare(session, token, mode === 'managed' ? 'managed' : 'linked');
             const stage = this.takeStage();
             if (stage) batch.push(stage);
-            if (item.content && item.document.provider === 'managed') {
-              item.content = hashes.get(item.content.sha256) ?? item.content;
-              hashes.set(item.content.sha256, item.content);
-              item.document.contentId = item.content.id;
-            }
           }
-          shared.set(key, item);
+          byRow.set(key, item);
         }
         items.push(item);
-      } catch {
+      } catch (error) {
         this.active = { id: operationId, batch };
         await this.finish(session, operationId).catch(() => undefined);
-        const name = isAbsolute(location) ? basename(location) : 'web link';
-        throw new Error('Row ' + rowNumber + ' · ' + name + ' could not be saved. Check access, file type, free space or link credentials. Relink or skip this attachment and retry.');
+        const reason = error instanceof AttachmentFileError ? error.message :
+          isAbsolute(location) ? 'Could not save this file. Check file access and available disk space.' : 'Could not save this web link.';
+        throw new ImportAttachmentError(index, 'Row ' + rowNumber + ' · ' + reason);
       }
     }
     this.active = {id: operationId, batch};

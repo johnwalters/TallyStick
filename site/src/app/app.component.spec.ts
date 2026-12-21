@@ -1,3 +1,4 @@
+import { ImportAttachmentError } from '../shared/attachments';
 import { ComponentFixture, DeferBlockBehavior, DeferBlockState, TestBed } from '@angular/core/testing';
 import { ACCOUNTING_APPLICATION } from './core/application-interface/accounting.application';
 import { DefaultAccountingApplication } from './core/application-services/default-accounting.application';
@@ -95,6 +96,77 @@ describe('AppComponent', () => {
       [['https://example.com/Statements/Rent.pdf', 'linked']],
     ]);
     app.discardImportPreview(preview.previewToken);
+  });
+
+  it('blocks a quoted CSV attachment before file access and lets the user fix each unsupported path', async () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const app = TestBed.inject(ACCOUNTING_APPLICATION);
+    const pickImportPath = jasmine.createSpy().and.resolveTo('/Volumes/Files/Receipt.PDF');
+    spyOnProperty(component, 'documents').and.returnValue({ pickImportPath } as any);
+    component.selectedAccountId = app.listAccounts()[0].id;
+    const content = "Date,Description,Amount,Attachment,Attachment 2\n2026-01-05,Water,-10,'/Volumes/External SSD/Water.csv',Other.zip";
+    const file = new File([content], 'Water.csv');
+    await component.inspectFile({target: {files: [file]}} as unknown as Event);
+    fixture.detectChanges();
+    const card = fixture.nativeElement.querySelector('.preview-card');
+    const commit = card.querySelector('.primary-button');
+    expect(card.classList.contains('needs-review')).toBeTrue();
+    expect(component.statusTone).toBe('ERROR');
+    expect(card.textContent).toContain('CSV files');
+    expect(card.textContent).not.toContain('Choose folder');
+    expect(card.querySelectorAll('[role=alert]').length).toBe(2);
+    expect(commit.disabled).toBeTrue();
+    const save = spyOn(app, 'commitDocumentImport');
+    await component.commitImport();
+    expect(save).not.toHaveBeenCalled();
+    expect(pickImportPath).not.toHaveBeenCalled();
+    await component.chooseImportPath(component.importDocuments[0]);
+    fixture.detectChanges();
+    expect(commit.disabled).toBeTrue();
+    component.skipAttachment(component.importDocuments[1]);
+    fixture.detectChanges();
+    expect(commit.disabled).toBeFalse();
+    expect(component.statusTone).toBe('NEUTRAL');
+    expect(card.textContent).toContain('Receipt.PDF');
+    expect(card.textContent).not.toContain('Review attachments');
+  });
+
+  it('shows just the filename for a copy and repair actions only for the failed attachment', async () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const app = TestBed.inject(ACCOUNTING_APPLICATION);
+    const pickImportPath = jasmine.createSpy().and.resolveTo('/Volumes/Receipts');
+    spyOnProperty(component, 'documents').and.returnValue({ pickImportPath } as any);
+    const account = app.listAccounts()[0];
+    component.selectedAccountId = account.id;
+    const content = 'Date,Description,Amount,Attachment,Attachment 2\n2026-01-05,Water,-10,/Volumes/Files/Water.pdf,Photos/Meter.jpg';
+    const file = new File([content], 'water.csv');
+    await component.inspectFile({target: {files: [file]}} as unknown as Event);
+    fixture.detectChanges();
+    const section = fixture.nativeElement.querySelector('.import-attachments');
+    expect(section.textContent).toContain('Choose folder');
+    expect(section.textContent).not.toContain('/Volumes/Files');
+    expect(component.attachmentInputRequired).toBeTrue();
+    await component.chooseImportPath();
+    fixture.detectChanges();
+    expect(component.importDocuments[1].location).toBe('/Volumes/Receipts/Photos/Meter.jpg');
+    expect(section.querySelector('select,button')).toBeNull();
+    expect(section.textContent).toContain('included in backups');
+    spyOn(app, 'commitDocumentImport').and.rejectWith(new ImportAttachmentError(1, 'File not found.'));
+    await component.commitImport();
+    fixture.detectChanges();
+    const rows = section.querySelectorAll('.import-document');
+    expect(rows[0].querySelector('button')).toBeNull();
+    expect(rows[1].textContent).toContain('Locate file');
+    expect(rows[1].textContent).toContain('Skip attachment');
+    rows[1].querySelectorAll('button')[1].click();
+    fixture.detectChanges();
+    expect(component.importDocuments.map(item => item.mode)).toEqual(['managed','skip']);
+    expect(component.importProblem).toBe('');
+    expect(component.attachmentInputRequired).toBeFalse();
   });
 
   it('counts pending transactions across the open book regardless of account or filters', () => {
@@ -1871,7 +1943,43 @@ describe('AppComponent', () => {
     expect((fixture.nativeElement.querySelector('.bulk-category-picker .category-picker-trigger') as HTMLButtonElement).disabled).toBeFalse();
   });
 
-  it('uses the standard toolbar style and Delete All label for excluded bulk deletion', () => {
+  it('checks the whole book from Database, skips websites and opens the affected transaction', async () => {
+    const app = TestBed.inject(ACCOUNTING_APPLICATION);
+    const account = app.listAccounts()[0];
+    app.commitImport(app.previewImport({ fileName: 'check.csv', content: 'Date,Description,Amount\n2026-01-08,Receipt,-7.00',
+      kind: 'CSV', destinationAccountId: account.id }).previewToken);
+    const row = app.listTransactions({ accountId: account.id, states: ['PENDING'] }).items[0];
+    const fixture = TestBed.createComponent(AppComponent);
+    const component = fixture.componentInstance;
+    const verify = jasmine.createSpy().and.resolveTo('missing');
+    const list = jasmine.createSpy().and.resolveTo(['managed','web'].map(provider => ({
+      link: { transactionId: row.id }, document: { id: provider, provider, originalName: 'bill.pdf', mediaType: 'application/pdf' }
+    })));
+    spyOnProperty(component, 'documents').and.returnValue({
+      list, verify, counts: () => new Map([[row.id, 2]]), context: () => ({ bookSession: 'book', expectedRevision: 'rev' })
+    } as any);
+    fixture.detectChanges();
+    component.search = 'no results';
+    component.refresh();
+    fixture.detectChanges();
+    expect(component.transactions.length).toBe(0);
+    expect(fixture.nativeElement.querySelector('.selection-actions').textContent).not.toContain('attachment');
+    component.selectWorkspace('DATA');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.nativeElement.querySelector('.attachment-check button').click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(list).toHaveBeenCalledWith([row.id]);
+    expect(verify).toHaveBeenCalledOnceWith('managed');
+    const section = fixture.nativeElement.querySelector('.attachment-check');
+    expect(section.textContent).toContain('bill.pdf · File missing');
+    section.querySelector(':scope > div button').click();
+    expect(component.documentRow?.id).toBe(row.id);
+    expect(component.documentReport).toBeFalse();
+  });
+
+  it('confirms deletion of selected excluded rows and warns about attachments', () => {
     const application = TestBed.inject(ACCOUNTING_APPLICATION);
     const account = application.listAccounts().find(item => item.name === 'Operating Checking')!;
     application.commitImport(application.previewImport({ fileName: 'excluded.csv', content: 'Date,Description,Amount\n2026-01-08,Excluded row,-7.00', kind: 'CSV', destinationAccountId: account.id }).previewToken);
@@ -1886,10 +1994,20 @@ describe('AppComponent', () => {
     component.refresh();
     fixture.detectChanges();
 
-    const deleteAll = [...fixture.nativeElement.querySelectorAll('.selection-actions button')].find((button: HTMLButtonElement) => button.textContent?.trim() === 'Delete All') as HTMLButtonElement;
-    expect(deleteAll).toBeTruthy();
-    expect(deleteAll.classList.contains('quiet-button')).toBeTrue();
-    expect(deleteAll.classList.contains('danger')).toBeFalse();
+    const deleteSelected = [...fixture.nativeElement.querySelectorAll('.selection-actions button')].find((button: HTMLButtonElement) => button.textContent?.trim() === 'Delete selected') as HTMLButtonElement;
+    expect(deleteSelected).toBeTruthy();
+    expect(deleteSelected.classList.contains('quiet-button')).toBeTrue();
+    expect(deleteSelected.classList.contains('danger')).toBeFalse();
+    component.toggleTransaction(transaction.id);
+    component.documentCounts.set(transaction.id, 1);
+    fixture.detectChanges();
+    const confirm = spyOn(window, 'confirm').and.returnValues(false, true);
+    deleteSelected.click();
+    expect(confirm.calls.first().args[0]).toContain('Attachments will also be removed');
+    expect(application.getTransaction(transaction.id)).toBeDefined();
+    deleteSelected.click();
+    expect(application.getTransaction(transaction.id)).toBeUndefined();
+    expect(component.selectedTransactionIds.size).toBe(0);
   });
 
   it('keeps Clear enabled and resets transaction filters to the Pending account view', () => {

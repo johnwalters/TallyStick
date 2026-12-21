@@ -86,43 +86,49 @@
   </section>
 
   @if (importPreview) {
-    <section class="preview-card" [class.needs-review]="categoryImportIssues.length || importPreview.batch.rejectedCount">
+    <section class="preview-card" [class.files-pending]="hasLocalAttachments" [class.needs-review]="categoryImportIssues.length || importPreview.batch.rejectedCount || attachmentInputRequired || importProblem">
       <div>
         <p class="eyebrow">IMPORT PREVIEW · {{ importPreview.batch.sourceName }}</p>
-        <h3>{{ importPreview.batch.acceptedCount }} accepted · {{ importPreview.batch.rejectedCount }} rejected · {{ importPreview.batch.skippedCount }} skipped</h3>
+        @if (attachmentInputRequired || importProblem) {
+          <h3>{{ attachmentInputRequired ? 'Review attachments before importing' : 'Import incomplete' }}</h3>
+        }
+        <h3>Transactions · {{ importPreview.batch.acceptedCount }} valid · {{ importPreview.batch.rejectedCount }} rejected · {{ importPreview.batch.skippedCount }} skipped</h3>
         @if (importedCategoryCount) {
           <small>Categories matched from file: {{ importedCategoryCount }}. You can change these in Pending.</small>
         }
       </div>
       <div class="setup-actions">
         <button type="button" class="quiet-button" [disabled]="importBusy" (click)="clearUpload()">Clear upload</button>
-        <button type="button" class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount || importBusy">Commit to Pending</button>
+        <button type="button" class="primary-button" (click)="commitImport()" [disabled]="!hasSelectedAccount || importBusy || attachmentInputRequired">Commit to Pending</button>
       </div>
       @if (importProblem) { <p role="alert" class="rejection-details">{{ importProblem }}</p> }
       @if (importDocuments.length) {
-        <div class="rejection-details">
-          <strong>{{ importDocuments.length }} attachments · {{ importPreview.batch.destinationAccountId === selectedAccountId ? selectedAccount?.name : 'Return to the original account' }}</strong>
-          <p>Review locations before committing. Backups include managed copies. Linked files and websites require the originals.</p>
-          @if (documents) {
-            <button class="quiet-button" [disabled]="importBusy" (click)="chooseImportPath()">Choose folder for relative paths</button>
-            <button class="quiet-button" [disabled]="importBusy" (click)="setLocalDocumentMode('managed')">Copy local files</button>
-            <button class="quiet-button" [disabled]="importBusy" (click)="setLocalDocumentMode('linked')">Link local files</button>
-          } @else { <p>Use the desktop app to attach documents, or skip each attachment.</p> }
+        <div class="rejection-details import-attachments">
+          <strong>{{ importDocuments.length }} {{ importDocuments.length === 1 ? 'attachment' : 'attachments' }}</strong>
+          @if (needsAttachmentFolder) {
+            <p>Choose the folder that contains the files or subfolders listed below.</p>
+            <button type="button" class="quiet-button" [disabled]="importBusy" (click)="chooseImportPath()">Choose folder</button>
+          }
           @for (entry of importDocuments; track entry) {
-            <div style="padding-block: .4rem; overflow-wrap: anywhere">
-              Row {{entry.rowNumber}} · {{entry.location}}
-              <select [disabled]="importBusy" aria-label="Attachment action" [(ngModel)]="entry.mode">
-                @if (entry.location.toLowerCase().startsWith('https://')) {
-                  <option value="linked">Web link</option>
-                } @else {
-                  <option value="linked">Linked file</option>
-                  <option value="managed">Managed copy</option>
-                  <option value="retain">Keep unverified link without reading</option>
+            <div class="import-document">
+              <div class="import-document-name">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg>
+                @if (importDocuments.length > 1 || importPreview.batch.acceptedCount > 1) { <span>Row {{ entry.rowNumber }} · </span> }
+                <bdi [title]="entry.location">{{ entry.mode === 'linked' || isRelative(entry) || attachmentIssue(entry) ? entry.location : entry.location.split('/').pop() }}</bdi>
+              </div>
+              @if (entry.mode === 'skip') {
+                <p>This attachment will be skipped. The transaction will still be imported.</p>
+              } @else if (attachmentIssue(entry) || isRelative(entry)) {
+                @if (attachmentIssue(entry); as issue) { <p role="alert">{{ issue }}</p> }
+                @if (documents && !isRelative(entry)) {
+                  <button type="button" class="quiet-button" [disabled]="importBusy" (click)="chooseImportPath(entry)">Locate file</button>
                 }
-                <option value="skip">Skip attachment</option>
-              </select>
-              @if (documents) { <button class="quiet-button" [disabled]="importBusy" (click)="chooseImportPath(entry)">Relink</button> }
-              @if (importIssue(entry)) { <strong>{{importIssue(entry)}}</strong> }
+                <button type="button" class="quiet-button" [disabled]="importBusy" (click)="skipAttachment(entry)">Skip attachment</button>
+              } @else if (entry.mode === 'linked') {
+                <p>The link will be saved with this transaction. You’ll need internet access to open it.</p>
+              } @else {
+                <p>After you allow access, TallyStick will check the file and save a copy with this transaction, included in backups.</p>
+              }
             </div>
           }
         </div>
@@ -174,10 +180,6 @@
   <section class="selection-toolbar">
     <div class="selection-actions">
       <span>{{ selectedTransactionIds.size }} selected</span>
-      @if (documents) {
-        @if (selectedTransactionIds.size > 1) { <button class="quiet-button" (click)="showDocuments()">Attach to selected</button> }
-        <button class="quiet-button" [disabled]="checkingDocuments" (click)="checkDocuments()">{{ checkingDocuments ? 'Checking…' : missingDocuments ? 'Clear file filter' : 'Show missing or changed files' }}</button>
-      }
       @if (selectedTransactionState === 'PENDING') {
         <div class="category-picker bulk-category-picker">
           <span class="category-filter-label">Category filter</span>
@@ -198,7 +200,7 @@
         <button class="quiet-button" (click)="bulkCategorize()" [disabled]="!hasSelectedAccount || selectedTransactionIds.size === 0 || !bulkCategoryId">Categorize selected</button>
         <button class="quiet-button" (click)="bulkExclude()" [disabled]="!hasSelectedAccount || selectedTransactionIds.size === 0">Exclude selected</button>
       } @else if (selectedTransactionState === 'EXCLUDED') {
-        <button class="quiet-button" (click)="deleteSelectedExcluded()" [disabled]="!hasSelectedAccount || selectedTransactionIds.size === 0">Delete All</button>
+        <button class="quiet-button" (click)="deleteSelectedExcluded()" [disabled]="!hasSelectedAccount || selectedTransactionIds.size === 0">Delete selected</button>
         <button class="quiet-button" (click)="bulkUndo()" [disabled]="!hasSelectedAccount || selectedTransactionIds.size === 0">Undo selected to Pending</button>
       } @else {
         <button class="quiet-button" (click)="bulkUndo()" [disabled]="!hasSelectedAccount || selectedTransactionIds.size === 0">Undo selected to Pending</button>
@@ -583,6 +585,24 @@
       <p role="status">{{ archiveProgress }} <button type="button" class="quiet-button" (click)="cancelArchive()">Cancel</button></p>
     }
     <p class="data-safety-note">Backups are unencrypted. Keep them private. Restore replaces the current database. TallyStick creates and verifies a safety backup before restoring or moving your book, then restarts.</p>
+    @if (documents) {
+      <section class="attachment-check" aria-label="Attachment check">
+        <h3>Attachments</h3>
+        <p>Check all saved copies and linked files in this book for missing or changed files. Website links are skipped.</p>
+        <button class="quiet-button" [disabled]="checkingDocuments || databaseOperationBusy" (click)="checkDocuments()">{{ checkingDocuments ? 'Checking…' : 'Check attachments' }}</button>
+        @if (attachmentCheckError) { <p role="alert">{{ attachmentCheckError }}</p> }
+        @if (attachmentCheck; as result) {
+          <p role="status">{{ result.checked }} {{ result.checked === 1 ? 'file' : 'files' }} checked · {{ result.issues.length }} {{ result.issues.length === 1 ? 'needs' : 'need' }} attention · {{ result.skipped }} {{ result.skipped === 1 ? 'web link' : 'web links' }} skipped</p>
+          @for (issue of result.issues; track $index) {
+            <div>
+              <strong>{{ issue.name }} · {{ issue.problem }}</strong>
+              <p>{{ issue.row.postingDate }} · {{ accountName(issue.row.accountId) }} · {{ issue.row.description }}</p>
+              <button class="quiet-button" (click)="showDocuments(issue.row.id)">Review attachments</button>
+            </div>
+          }
+        }
+      </section>
+    }
     @if (databaseOperationError) { <p class="data-safety-error" role="alert">{{ databaseOperationError }}</p> }
   </section>
   }
@@ -905,6 +925,6 @@
 </div>
 <router-outlet />
 
-@if (documents && documentRows.length) {
-  <app-document-panel [service]="documents" [rows]="documentRows" [readOnly]="documentReport" (closed)="documentRows = []" (changed)="missingDocuments = undefined; refresh()" (edit)="editDocuments($event)" />
+@if (documents && documentRow) {
+  <app-document-panel [service]="documents" [row]="documentRow" [readOnly]="documentReport" (closed)="documentRow = undefined" (changed)="refresh()" (edit)="editDocuments($event)" />
 }

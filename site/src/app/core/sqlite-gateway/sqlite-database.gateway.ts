@@ -1,3 +1,4 @@
+import { SCHEMA_10_VERSION, validateSchema10Database } from './schema-v10-migration';
 import { SCHEMA_9_VERSION, validateSchema9Database } from './schema-v9-migration';
 import { Injectable } from '@angular/core';
 import initSqlJs, { Database, SqlJsStatic } from 'sql.js';
@@ -21,6 +22,7 @@ export class SqliteDatabaseGateway {
     this.enableForeignKeys();
     if (this.schemaVersion() === SCHEMA_7_VERSION) validateSchema7Database(this.database);
     if (this.schemaVersion() === SCHEMA_8_VERSION) validateSchema8Database(this.database);
+    if (this.schemaVersion() === SCHEMA_10_VERSION) validateSchema10Database(this.database);
     if (this.schemaVersion() === SCHEMA_9_VERSION) validateSchema9Database(this.database);
     // Do not replace the host-held/live file until migration and the complete
     // schema recovery validation have both succeeded.  The desktop host has

@@ -113,6 +113,8 @@ In **Transactions → Upload file**, choose **Download CSV template**. Replace b
 
 The first row shows two managed files. For `Receipts/Water.pdf`, select the folder containing `Receipts` during preview. Replace `/Users/yourname/Documents/Receipts/Meter.jpg` with a full path on your Mac. The second row shows a linked HTTPS address. Replace the example URL with your own secure link.
 
+You can paste a Mac path such as `'/Volumes/External SSD/Receipts/Water bill.pdf'` directly into an attachment cell. TallyStick removes the surrounding apostrophes. If you edit a CSV as plain text and the path contains a comma, enclose the entire cell in double quotes.
+
 CSV and Excel transaction files can include a `Category` column. Use an active Chart of Accounts name or a full path such as `Operating Expenses:Office Expenses`. Matching ignores case. No year prefix or rule is needed.
 
 ```csv
@@ -124,11 +126,15 @@ The preview counts matches and identifies unknown, archived or ambiguous categor
 
 ## Transaction attachments
 
-In the desktop app, select the paperclip beside a transaction. Choose **Add files** to save a managed copy, or clear **Save a copy with this book** to link to the original. Use **Paste link** for an HTTPS address. Select several transactions to attach one shared statement. Removing it from one transaction keeps the original and other links intact.
+In the desktop app, select the paperclip beside a transaction. Choose **Add files** to save a managed copy, or clear **Save a copy with this book** to link to the original. Use **Paste link** for an HTTPS address. Each transaction owns its attachments. Adding the same file to two transactions creates two independent managed copies. Linked files still point to their original locations.
+
+Use **Database → Check attachments** to check saved copies and linked files across the entire book. Websites are skipped. Choose **Review attachments** beside a problem to open that transaction's documents.
+
+In the Excluded view, **Delete selected** permanently removes the checked transactions and their attachments after confirmation. TallyStick leaves external originals and copies belonging to other transactions alone. Use the header checkbox to select all visible rows.
 
 Preview PDF, JPEG and PNG receipts in the viewer. Open trusted XLSX files in a spreadsheet app. If a linked file moves, reconnect its drive or use **Relink**. For websites that require sign-in, use **Open in browser**. Never paste passwords or temporary access tokens. Receipts are separate from the transaction amount, category and financial reports.
 
-CSV and Excel accept optional `Attachment`, `Attachment 2` and further numbered columns. TallyStick copies approved local files into the book by default and keeps HTTPS addresses as links. You can choose **Linked file** for a local file during preview. Choose the statement folder for relative paths, check each location and approve access. [Blank rental CSV](docs/TallyStick%20Rental%20Templates/Rental%20transactions%20-%20blank.csv) · [Category and attachment guide](docs/TallyStick%20Rental%20Templates/Rental%20CSV%20guide.txt)
+CSV and Excel accept optional `Attachment`, `Attachment 2` and further numbered columns. TallyStick copies approved local files into the book and saves HTTPS addresses as links. For relative paths, use **Choose folder** in preview. If a file is missing, choose **Locate file** or **Skip attachment**, then retry the import. [Blank rental CSV](docs/TallyStick%20Rental%20Templates/Rental%20transactions%20-%20blank.csv) · [Category and attachment guide](docs/TallyStick%20Rental%20Templates/Rental%20CSV%20guide.txt)
 
 ### Protect your receipts
 

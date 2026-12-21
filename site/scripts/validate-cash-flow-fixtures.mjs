@@ -32,7 +32,7 @@ assert.equal(oracle.method, 'INDIRECT');
 
 const currentSchemaVersion = Number(schemaSource.match(/CURRENT_SQLITE_SCHEMA_VERSION\s*=\s*(\d+)/)?.[1]);
 assert.equal(oracle.databaseBaseline.databaseSchemaVersion, 6, 'The Cash Flow migration baseline must record schema 6 exactly.');
-assert.equal(currentSchemaVersion, oracle.databaseBaseline.databaseSchemaVersion + 3, 'Expected the schema 7 classification, schema 8 transfer and schema 9 attachment migrations after the baseline.');
+assert.equal(currentSchemaVersion, oracle.databaseBaseline.databaseSchemaVersion + 4, 'Expected classification, transfer, attachment and independent ownership migrations after the baseline.');
 
 const expectedCounts = oracle.databaseBaseline.counts;
 assert.deepEqual(expectedCounts, {

@@ -27,13 +27,12 @@ Category     Recommended. Copy a category name below. This is the Chart of
 
 Attachment   Optional local path or HTTPS address. One document per cell.
 Attachment 2 Optional second document. Add Attachment 3 and so on as needed.
-Local files are copied into the book by default. HTTPS addresses stay linked.
-Choose Linked file in preview to keep a local file at its original path.
+Approved local files are copied into the book. HTTPS addresses stay linked.
 
 For Receipts/Water.pdf, choose the folder containing Receipts in the preview.
-Check the resolved paths before allowing access. Use Relink to correct a file,
-Skip attachment to import the transaction alone, or keep an unverified link
-and relink later. Clear upload discards the preview. To protect receipts use
+Check the resolved paths before allowing access. For a missing file, choose
+Locate file or Skip attachment, then try again. Clear upload discards the
+preview. To protect receipts use
 Database > Back Up Now. Managed receipts are included. Links need their originals.
 Keep private access tokens out of links. Category still controls posting.
 
