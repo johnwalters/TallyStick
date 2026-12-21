@@ -163,6 +163,7 @@ export interface AccountingApplication {
   suggestTransaction(id: string): TransactionSuggestion;
   acceptSuggestion(id: string): Transaction;
   listTransactions(query: TransactionQuery): TransactionPage;
+  expenseSummary(scope: import('./expenses').ExpenseScope): import('./expenses').ExpenseReport;
   duplicateManual(entry: import('./manual').ManualEntry): Transaction | undefined;
   saveManual(entry: import('./manual').ManualEntry, post: boolean, confirmedId?: string): Promise<Transaction>;
   getTransaction(id: string): Transaction | undefined;

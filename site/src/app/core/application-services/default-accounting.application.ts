@@ -1,3 +1,4 @@
+import { summarizeExpenses } from './expense-summary';
 import { ManualEntry, manualAmount, possibleDuplicate } from '../application-interface/manual';
 import { DocumentTools, ImportAttachmentError, ImportDocument, PreparedAttachment, newAttachmentGraph, validateAttachments } from '../../../shared/attachments';
 import { TransactionAttachments } from './transaction-attachments.service';
@@ -1062,6 +1063,10 @@ export class DefaultAccountingApplication implements AccountingApplication {
       page,
       pageSize,
     };
+  }
+
+  expenseSummary(scope: import('../application-interface/expenses').ExpenseScope) {
+    return summarizeExpenses(this.repository,scope);
   }
 
   private savingManual = false;

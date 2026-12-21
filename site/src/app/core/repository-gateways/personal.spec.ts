@@ -67,6 +67,34 @@ for (const implementation of [InMemoryAccountingRepository,SqliteAccountingRepos
       }
       expect([...repo.transactions.values()][0].splits[0].chartAccountId).toBe(entry.category);
     });
+    it('reconciles the annual example, archived categories, mixed payments and boundaries',async()=>{
+      const ids=app.listChartAccounts().filter(c=>c.accountType==='EXPENSE').map(c=>c.id);
+      const add=(description:string,amount:string,category=ids[0],post=true,kind:ManualEntry['kind']='Payment')=>
+        app.saveManual({...entry,description,payee:'',amount,kind,category},post);
+      await add('DMV','485');
+      await add('Tax','1200',ids[1]);
+      await add('Refund','35',ids[0],true,'Refund');
+      const split=await add('Mixed','100','',false);
+      app.split(split.id,[{chartAccountId:ids[2],amountMinor:-6000n},{chartAccountId:ids[3],amountMinor:-4000n}]);
+      app.post([split.id]);
+      await add('Pending','75','',false);
+      app.exclude([(await add('Excluded','65','',false)).id],'test');
+      await app.saveManual({...entry,date:'2026-01-01'},true);
+      const scope={from:'2025-01-01',through:'2025-12-31',source:''};
+      const r=app.expenseSummary(scope);
+      expect(r.pending.length).toBe(1);
+      expect(r.lines.length).toBe(5);
+      expect(r.totals).toEqual(jasmine.objectContaining({count:4,payments:178500n,refunds:3500n,net:175000n}));
+      expect(r.categories.find(c=>c.id===ids[0])?.net).toBe(45000n);
+      const other = app.listChartAccounts().find(c=>c.accountType==='INCOME');
+      if(other) {
+        app.split(split.id,[{chartAccountId:ids[2],amountMinor:-6000n},{chartAccountId:other.id,amountMinor:-4000n}]);
+        expect(app.expenseSummary(scope).totals.net).toBe(171000n);
+      }
+      repo.transaction(()=>{repo.chartAccounts.get(ids[0])!.archived=true;repo.accounts.get(entry.accountId)!.archived=true;});
+      expect(app.expenseSummary({...scope,source:entry.accountId}).totals.count).toBe(4);
+      await expectAsync(app.saveManual({...entry,date:'2026-03-01'},true)).toBeRejected();
+    });
     it('rejects double submission and a stale receipt draft',async()=>{
       entry.receipts=['token'];
       const finish=spyOn(tools,'finish').and.callThrough();
