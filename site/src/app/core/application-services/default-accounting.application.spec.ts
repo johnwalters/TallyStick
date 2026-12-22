@@ -999,7 +999,9 @@ describe('DefaultAccountingApplication', () => {
 
     const januaryNetQuery = { startDate: report.startDate, endDate: report.endDate, grouping: report.grouping, period: '2026-01', sectionKey: 'NET_PROFIT' as const };
     const detailCsv = app.exportProfitLossDrilldownCsv(januaryNetQuery);
-    expect(detailCsv).toContain('P/L Contribution USD');
+    expect(detailCsv.split('\n')[0]).toBe('Transaction ID,Account ID,Posting Date,Description,Payee,Memo,Chart Account Name,Category Amount USD,P/L Contribution USD,Source Batch ID');
+    expect(detailCsv).toContain('"Cost of Goods Sold","30.00","-30.00"');
+    expect(detailCsv).not.toContain(categories['Cost of Goods Sold'].id);
     expect(detailCsv).toContain('January COGS');
     expect(detailCsv).not.toContain('February income');
     expect(detailCsv).toContain('"-30.00"');

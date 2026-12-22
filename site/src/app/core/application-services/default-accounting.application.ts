@@ -1978,7 +1978,12 @@ export class DefaultAccountingApplication implements AccountingApplication {
 
   exportProfitLossDrilldownCsv(query: ReportDrilldownQuery): string {
     const rows = this.getProfitLossDrilldown(query);
-    return ['Transaction ID,Account ID,Posting Date,Description,Payee,Memo,Chart Account ID,Category Amount USD,P/L Contribution USD,Source Batch ID', ...rows.map(row => [row.transactionId, row.accountId, row.postingDate, row.description ?? '', row.payee ?? '', row.memo ?? '', row.chartAccountId, this.decimalAmount(row.amountMinor), this.decimalAmount(row.reportContributionMinor), row.sourceBatchId ?? ''].map(value => this.csv(String(value))).join(','))].join('\n');
+    const header = 'Transaction ID,Account ID,Posting Date,Description,Payee,Memo,Chart Account Name,Category Amount USD,P/L Contribution USD,Source Batch ID';
+    return [header, ...rows.map(row => [
+      row.transactionId, row.accountId, row.postingDate, row.description ?? '', row.payee ?? '', row.memo ?? '',
+      this.chartAccountPath(row.chartAccountId), this.decimalAmount(row.amountMinor),
+      this.decimalAmount(row.reportContributionMinor), row.sourceBatchId ?? '',
+    ].map(value => this.csv(String(value))).join(','))].join('\n');
   }
 
   exportProfitLossDrilldownXlsx(query: ReportDrilldownQuery): ArrayBuffer {
