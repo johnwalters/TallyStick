@@ -413,7 +413,7 @@ footer { margin-top: 26px; color: #9aa49e; font-size: 11px; }
 .report-cell-label:hover, .report-amount:hover { color: #9b6f4a; text-decoration: underline; }
 .report-amount { font-variant-numeric: tabular-nums; }
 .report-footnote { margin-top: 10px; color: #7f8c84; font-size: 11px; }
-.detail-selection-bar { margin-bottom: 12px; padding: 12px 14px; border: 1px solid #d9e1da; border-radius: 10px; background: #fff; color: #31564b; font-size: 12px; }
+.detail-selection-bar { flex-wrap: wrap; margin-bottom: 12px; padding: 12px 14px; border: 1px solid #d9e1da; border-radius: 10px; background: #fff; color: #31564b; font-size: 12px; }
 .detail-selection-bar span { margin-right: auto; }
 .detail-filters { align-items: flex-end; margin-bottom: 12px; }
 .detail-filters .search-box { flex: 1 1 260px; }

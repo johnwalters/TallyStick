@@ -33,6 +33,7 @@ export interface LocalAccountingBridge {
     save(suggestedFileName: string, bytes: Uint8Array, fileType: 'CSV' | 'XLSX' | 'HTML', reportTitle?: 'Balance Sheet' | 'Statement of Cash Flows'): Promise<'SAVED' | 'CANCELLED'>;
   };
   reportPreview: {
+    detail(report: import('../../shared/detail-print').DetailPrint): Promise<void>;
     open(title: string, html: string): Promise<string>;
     /** Requests a preview from the native File > Print / Command-P command. */
     onPrintRequested(listener: () => void): () => void;

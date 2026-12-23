@@ -403,7 +403,8 @@ export class AppComponent {
     this.refresh();
     void this.backupFacade.loadLocations();
     (globalThis as { localAccounting?: { reportPreview?: { onPrintRequested(listener: () => void): () => void } } }).localAccounting?.reportPreview?.onPrintRequested(() => {
-      if (this.workspaceView === 'REPORTS' && this.taxForms) void this.taxForms.print();
+      if (this.workspaceView === 'REPORTS' && this.reportView === 'DETAIL') void this.printDetail();
+      else if (this.workspaceView === 'REPORTS' && this.taxForms) void this.taxForms.print();
       else if (this.workspaceView === 'CASH_FLOW') void this.openCashFlowPrintPreview();
       else if (this.workspaceView === 'BALANCE_SHEET') void this.openBalanceSheetPrintPreview();
     });
@@ -1593,6 +1594,42 @@ export class AppComponent {
       }
     }
     this.statusMessage = format === 'PRINT' ? 'Opened the print-ready P/L Summary. Review it, then choose File → Print or press ⌘P.' : `Downloaded the P/L Summary ${format} export.`;
+  }
+
+  openingDetail = false;
+  detailPrintError = '';
+
+  async printDetail(): Promise<void> {
+    if (this.openingDetail || !this.reportDetailRows.length) return;
+    this.openingDetail = true;
+    this.detailPrintError = '';
+    try {
+      const preview = (globalThis as { localAccounting?: { reportPreview?: {
+        detail(report: import('../shared/detail-print').DetailPrint): Promise<void>;
+      } } }).localAccounting?.reportPreview;
+      if (!preview?.detail) {
+        this.detailPrintError = 'Open TallyStick desktop to print or save this report.';
+        return;
+      }
+      await preview.detail({
+        book: this.companyProfile?.displayName || this.accounting.getCompany().name,
+        start: this.reportStartDate, end: this.reportEndDate,
+        basis: this.reportBasis === 'SCHEDULE_C' ? 'Schedule C-ready' : 'Unadjusted P/L',
+        scope: [this.reportSelectedCell && this.reportSelectionLabel,
+          this.reportDetailAccountId && this.accountName(this.reportDetailAccountId),
+          this.reportDetailCategoryId && this.categoryPath(this.reportDetailCategoryId),
+          this.reportDetailSearch && 'Search “' + this.reportDetailSearch + '”',
+          this.reportExcludedCategoryIds.size && 'Category exclusions applied'].filter(Boolean).join(' · '),
+        rows: this.reportDetailRows.map(row => ({
+          transactionId: row.transactionId, categoryId: row.chartAccountId,
+          category: this.categoryPath(row.chartAccountId), account: this.accountName(row.accountId),
+          date: row.postingDate, description: row.description || '', payee: row.payee || '',
+          memo: row.memo || '', cents: String(row.reportContributionMinor),
+        })),
+      });
+    } catch {
+      this.detailPrintError = 'Could not open P/L Detail. Finish any book or attachment changes and try again.';
+    } finally { this.openingDetail = false; }
   }
 
   downloadDetail(format: 'CSV' | 'XLSX'): void {

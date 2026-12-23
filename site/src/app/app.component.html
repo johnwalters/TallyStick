@@ -499,7 +499,10 @@
         } @placeholder { <p>Preparing worksheets…</p> }
       }
     } @else {
-      <div class="detail-selection-bar"><span><strong>P/L Detail</strong> · {{ reportSelectionLabel }}</span><button type="button" class="quiet-button" (click)="clearReportDetailSelection()" [disabled]="!reportSelectedCell">Show all detail</button><button type="button" class="quiet-button" (click)="downloadDetail('CSV')">Detail CSV</button><button type="button" class="quiet-button" (click)="downloadDetail('XLSX')">Detail XLSX</button></div>
+      <div class="detail-selection-bar"><span><strong>P/L Detail</strong> · {{ reportSelectionLabel }}</span><button type="button" class="quiet-button" (click)="clearReportDetailSelection()" [disabled]="!reportSelectedCell">Show all detail</button><button type="button" class="quiet-button" (click)="downloadDetail('CSV')">Detail CSV</button><button type="button" class="quiet-button" (click)="downloadDetail('XLSX')">Detail XLSX</button>
+        <button type="button" class="primary-button" (click)="printDetail()" [disabled]="openingDetail || !reportDetailRows.length">{{ openingDetail ? 'Preparing…' : 'Print / Save PDF' }}</button>
+      </div>
+      @if (detailPrintError) { <p role="alert">{{ detailPrintError }}</p> }
       <div class="detail-filters">
         <label class="search-box"><span>Search detail</span><input [(ngModel)]="reportDetailSearch" (ngModelChange)="loadReportDetailSelection()" placeholder="Description, payee, memo, category" /></label>
         <label><span>Account</span><select [(ngModel)]="reportDetailAccountId" (ngModelChange)="loadReportDetailSelection()"><option value="">All accounts</option>@for (account of accounts; track account.id) { <option [value]="account.id">{{ account.name }}</option> }</select></label>

@@ -53,6 +53,7 @@ const bridge: LocalAccountingBridge = {
     save: (suggestedFileName, bytes, fileType, reportTitle) => ipcRenderer.invoke('report-file:save', suggestedFileName, bytes, fileType, reportTitle),
   },
   reportPreview: {
+    detail: report => ipcRenderer.invoke('report-preview:detail', report),
     open: (title, html) => ipcRenderer.invoke('report-preview:open', title, html),
     onPrintRequested: listener => {
       const handler = () => listener();

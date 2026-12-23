@@ -1,3 +1,6 @@
+import { detailSmoke } from './detail-smoke';
+import { openDetailPreview, printDetailWindow } from './detail-preview';
+import type { DetailPrint } from '../shared/detail-print';
 import { expenseSmoke } from './expense-smoke';
 import { starterBook, validateBook, templates } from '../shared/book-templates';
 import { writeExpenses } from './expense-export';
@@ -58,6 +61,7 @@ function installApplicationMenu(): void {
           accelerator: 'CmdOrCtrl+P',
           click: () => {
             const focusedWindow = BrowserWindow.getFocusedWindow();
+            if (focusedWindow && printDetailWindow(focusedWindow)) return;
             routePrintCommand(focusedWindow ?? undefined, mainWindow);
           },
         },
@@ -554,6 +558,14 @@ ipcMain.handle('report-file:save', async (_event, suggestedFileName: string, byt
     processId: process.pid,
   });
 });
+ipcMain.handle('report-preview:detail', async (event, report: DetailPrint) => {
+  if (!databaseStore || !mainWindow || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== mainWindow.webContents.mainFrame || changingBooks || restarting ||
+      documentBusy || pendingStore || !report.rows.length) throw new Error('Report unavailable.');
+  const graph = databaseAttachments(requireDatabase());
+  const store = ATTACHMENTS_ENABLED && graph.links.length ? await databaseStore.attachments(AttachmentStore) : undefined;
+  await openDetailPreview(mainWindow, report, graph, store);
+});
 ipcMain.handle('report-preview:open', async (_event, title: string, html: string) => {
   const preview = new BrowserWindow({ title, width: 1000, height: 800, parent: mainWindow, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   await preview.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
@@ -664,6 +676,7 @@ void app.whenReady().then(async () => {
       await fs.copyFile(sample,path.join(desktopSmokeUserData,'notice.pdf'));
       await mainWindow!.loadFile(rendererIndexPath);
       await expenseSmoke(mainWindow!);
+      await detailSmoke(mainWindow!, desktopSmokeUserData);
       console.log('Personal template, manual DMV payment, receipt, summary and ZIP export passed.');
       app.exit(0);
     } catch (error) {
