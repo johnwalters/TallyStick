@@ -1,3 +1,5 @@
+import { TaxForms } from './features/tax-forms/tax-forms';
+import type { Source } from './features/tax-forms/worksheet';
 import { folderRequired, ImportAttachmentError, ImportDocument, importIssue } from '../shared/attachments';
 import { ExpenseSummary } from './features/expenses/summary';
 import { ManualEntryDialog } from './features/expenses/manual-entry';
@@ -51,7 +53,7 @@ type TransactionSortDirection = 'ASC' | 'DESC';
 type WorkspaceView = 'TRANSACTIONS' | 'CHART' | 'RULES' | 'REPORTS' | 'CASH_FLOW' | 'BALANCE_SHEET' | 'DATA';
 type ChartSortColumn = 'ORDER' | 'NAME' | 'TYPE' | 'DETAIL' | 'STATUS';
 type RuleStatusFilter = 'ALL' | 'ENABLED' | 'DISABLED';
-type ReportView = 'SUMMARY' | 'DETAIL';
+type ReportView = 'SUMMARY' | 'DETAIL' | 'TAX';
 type ReportBasis = 'UNADJUSTED' | 'SCHEDULE_C';
 type ReportSortColumn = 'DATE' | 'ACCOUNT' | 'DESCRIPTION' | 'CATEGORY' | 'AMOUNT';
 type ReportSortDirection = 'ASC' | 'DESC';
@@ -136,7 +138,7 @@ const TRANSACTION_VIEW_STORAGE_KEY = 'accounting.transaction-view.v1';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [ExpenseSummary, ManualEntryDialog, NewBook, AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
+  imports: [TaxForms, ExpenseSummary, ManualEntryDialog, NewBook, AttachmentHover, DocumentPanel, RouterOutlet, FormsModule, CashFlowClassificationReviewHostComponent, CashFlowWorkspaceHostComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
 })
@@ -401,7 +403,8 @@ export class AppComponent {
     this.refresh();
     void this.backupFacade.loadLocations();
     (globalThis as { localAccounting?: { reportPreview?: { onPrintRequested(listener: () => void): () => void } } }).localAccounting?.reportPreview?.onPrintRequested(() => {
-      if (this.workspaceView === 'CASH_FLOW') void this.openCashFlowPrintPreview();
+      if (this.workspaceView === 'REPORTS' && this.taxForms) void this.taxForms.print();
+      else if (this.workspaceView === 'CASH_FLOW') void this.openCashFlowPrintPreview();
       else if (this.workspaceView === 'BALANCE_SHEET') void this.openBalanceSheetPrintPreview();
     });
   }
@@ -661,6 +664,7 @@ export class AppComponent {
     this.reportSelectedCell = undefined;
     this.reportFacade.loadDrilldown(this.reportDrilldownQuery(false));
     this.reportDetailCount = this.reportFacade.detail().length;
+    this.refreshTaxForms();
     this.loadReportDetailSelection();
   }
 
@@ -1457,14 +1461,44 @@ export class AppComponent {
     this.refreshAfterRuleChange();
   }
 
+  @ViewChild('taxPanel') taxForms?: TaxForms;
+  taxSource?: Source;
+
+  private refreshTaxForms(): void {
+    if (this.reportView !== 'TAX') return;
+    const company = this.accounting.getCompany();
+    const report = this.activeProfitLossReport;
+    const excluded = this.reportDrilldownExcludedCategoryIds();
+    this.taxSource = {
+      book: this.companyProfile?.displayName || company.name, key: JSON.stringify([company.id, this.databaseLocations?.currentDatabasePath]),
+      from: report.startDate, through: report.endDate, net: report.netProfitMinor,
+      exceptions: this.reportExceptions, accounts: this.reportCategoryOptions,
+      basis: [this.reportBasis === 'SCHEDULE_C' ? 'Schedule C-ready' : 'Unadjusted P/L',
+        ...excluded.map(id => 'Excluded ' + this.categoryPath(id))].join(' · '),
+      detail: this.accounting.getReportDetail(report.startDate, report.endDate, undefined, excluded),
+    };
+  }
+
+  taxDetail(selection: { label: string; categoryIds: string[] }): void {
+    this.reportSelectedCell = selection;
+    this.reportDetailSearch = this.reportDetailAccountId = this.reportDetailCategoryId = '';
+    this.selectReportView('DETAIL');
+  }
+
+  saveTaxFile(file: { data: string | ArrayBuffer; name: string; mime: string }): void {
+    this.downloadFile(file.data, file.name, file.mime);
+  }
+
   selectReportView(view: ReportView): void {
     this.reportView = view;
+    this.refreshTaxForms();
     if (view === 'DETAIL') this.loadReportDetailSelection();
   }
 
   selectReportBasis(basis: ReportBasis): void {
     if (this.reportBasis === basis) return;
     this.reportBasis = basis;
+    this.refreshTaxForms();
     this.reportSelectedCell = undefined;
     this.loadReportDetailSelection();
   }

@@ -1405,6 +1405,83 @@ describe('AppComponent', () => {
     expect(component.statusMessage).toContain('recommended for exclusion');
   });
 
+  it('opens tax forms with the active P/L basis and drills into posted splits', async () => {
+    const application = TestBed.inject(ACCOUNTING_APPLICATION);
+    const account = application.listAccounts().find(item => item.name === 'Operating Checking')!;
+    const category = application.listChartAccounts().find(item => item.name === 'Operating Expenses')!;
+    const preview = application.previewImport({ fileName: 'report-ui.csv', content: 'Date,Description,Amount\n2026-01-08,Report expense,-7.00', kind: 'CSV', destinationAccountId: account.id });
+    application.commitImport(preview.previewToken);
+    const transaction = application.listTransactions({ accountId: account.id, states: ['PENDING'] }).items[0];
+    application.categorize(transaction.id, category.id);
+    application.post([transaction.id]);
+
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.selectAccount(account.id);
+    component.selectWorkspace('REPORTS');
+    fixture.detectChanges();
+
+    component.selectReportView('TAX');
+    fixture.detectChanges();
+    await settleDeferred(fixture);
+    const panel = component.taxForms!;
+    expect(panel).toBeTruthy();
+    panel.choose('C');
+    fixture.detectChanges();
+    expect(panel.model.result.value).toBe(-700n);
+    expect(panel.model.difference).toBe(0n);
+    component.toggleReportCategory(category.id);
+    fixture.detectChanges();
+    expect(panel.model.result.value).toBe(0n);
+    component.toggleReportCategory(category.id);
+    component.selectReportBasis('UNADJUSTED');
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('app-tax-forms .cols button:enabled').click();
+    fixture.detectChanges();
+    expect(component.reportView).toBe('DETAIL');
+    expect(component.reportDetailRows.map(r => r.transactionId)).toEqual([transaction.id]);
+    localStorage.removeItem(panel.bookKey);
+  });
+
+  it('shows a P/L paperclip only for attached rows without changing row height', () => {
+    const application = TestBed.inject(ACCOUNTING_APPLICATION);
+    const account = application.listAccounts().find(item => item.name === 'Operating Checking')!;
+    const category = application.listChartAccounts().find(item => item.name === 'Operating Expenses')!;
+    const preview = application.previewImport({ fileName: 'report-ui.csv', content: 'Date,Description,Amount\n2026-01-08,Report expense,-7.00', kind: 'CSV', destinationAccountId: account.id });
+    application.commitImport(preview.previewToken);
+    const transaction = application.listTransactions({ accountId: account.id, states: ['PENDING'] }).items[0];
+    application.categorize(transaction.id, category.id);
+    application.post([transaction.id]);
+
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.selectAccount(account.id);
+    component.selectWorkspace('REPORTS');
+    component.selectReportView('DETAIL');
+    const service = {} as NonNullable<typeof component.documents>;
+    spyOnProperty(component, 'documents').and.returnValue(service);
+    fixture.detectChanges();
+    const row: HTMLTableRowElement = fixture.nativeElement.querySelector('.detail-table tbody tr');
+    const height = row.offsetHeight;
+    expect(height).toBeGreaterThan(0);
+    expect(row.querySelector('.detail-clip')).toBeNull();
+    component.documentCounts.set(transaction.id, 1);
+    fixture.detectChanges();
+    const clip = row.querySelector<HTMLButtonElement>('.detail-clip')!;
+    expect(row.offsetHeight).toBe(height);
+    const start = spyOn(component.hover!, 'start');
+    const hide = spyOn(component.hover!, 'hide');
+    const open = spyOn(component, 'showDocuments');
+    clip.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(start).toHaveBeenCalledWith(jasmine.any(MouseEvent), service, transaction.id);
+    clip.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(hide).toHaveBeenCalled();
+    clip.click();
+    expect(open).toHaveBeenCalledWith(transaction.id, true);
+  });
+
   it('exposes P/L Summary and P/L Detail with exact drill-down', () => {
     const application = TestBed.inject(ACCOUNTING_APPLICATION);
     const account = application.listAccounts().find(item => item.name === 'Operating Checking')!;

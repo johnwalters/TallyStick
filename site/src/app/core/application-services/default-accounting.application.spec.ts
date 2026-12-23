@@ -451,6 +451,25 @@ describe('DefaultAccountingApplication', () => {
     expect(app.getTransaction(transaction.id)?.description).toBe('Stale test');
   });
 
+  it('ignores legacy posting clock skew and pending edits but flags a real posted edit', () => {
+    const account = app.listAccounts()[0];
+    const expense = app.listChartAccounts().find(item => item.name === 'Operating Expenses')!;
+    const preview = app.previewImport({ fileName: 'clock.csv', content: 'Date,Description,Amount\n2026-01-01,AWS,-0.18', kind: 'CSV', destinationAccountId: account.id });
+    app.commitImport(preview.previewToken);
+    const { id } = app.listTransactions({ accountId: account.id }).items[0];
+    const exceptions = () => app.getExceptions('2026-01-01', '2026-12-31').filter(item => item.kind === 'EDITED_AFTER_POSTING');
+    app.updateTransaction(id, { memo: 'Pending review' });
+    app.categorizeMany([id], expense.id);
+    app.post([id]);
+    const row = TestBed.inject(InMemoryAccountingRepository).transactions.get(id)!;
+    expect(row.modifiedAtUtc).toBe(row.postedAtUtc);
+    row.modifiedAtUtc = new Date(Date.parse(row.postedAtUtc!) + 2).toISOString();
+    expect(exceptions()).toEqual([]);
+    app.updateTransaction(id, { memo: 'Changed after posting' });
+    row.modifiedAtUtc = row.postedAtUtc!;
+    expect(exceptions().map(item => item.transactionId)).toEqual([id]);
+  });
+
   it('bulk-categorizes atomically and records posted amount corrections', () => {
     const account = app.listAccounts()[0];
     const expense = app.listChartAccounts().find(item => item.name === 'Operating Expenses')!;
@@ -1012,9 +1031,9 @@ describe('DefaultAccountingApplication', () => {
 
     const disclosure = { taxYear: 2026, includeFederalIncomeTax: false, includeStateLocalIncomeTax: true, removedTaxMinor: 1200n, configuredTaxAccounts: ['Federal Income Tax', 'State and Local Income Tax'] };
     const summaryCsv = app.exportReportCsv(report, disclosure);
-    expect(summaryCsv).toContain('"Income","Total for Income","2026-01","100.00"');
-    expect(summaryCsv).toContain('"Gross Profit","","2026-01","70.00"');
-    expect(summaryCsv).toContain('"Net Profit","","TOTAL","87.00"');
+    expect(summaryCsv).toContain('"Income","Total for Income","2026-01",,"100.00"');
+    expect(summaryCsv).toContain('"Gross Profit","","2026-01",,,"70.00"');
+    expect(summaryCsv).toContain('"Net Profit","","TOTAL",,,,"87.00"');
     expect(summaryCsv).toContain('"Federal income-tax expense","Excluded"');
     const summaryWorkbook = XLSX.read(app.exportReportXlsx(report, disclosure), { type: 'array' });
     const summaryRows = XLSX.utils.sheet_to_json<Array<string | number>>(summaryWorkbook.Sheets['P&L Summary'], { header: 1 });
@@ -1080,10 +1099,14 @@ describe('DefaultAccountingApplication', () => {
     expect(storage.totalMinor).toBe(3000n);
 
     const csv = app.exportReportCsv(report);
+    expect(csv).toContain('Section,Category,Period,Amount USD,Subtotal 1 USD,Subtotal 2 USD,Subtotal 3 USD,Subtotal 4 USD,Net Profit USD');
+    expect(csv).toContain('"Income","Total for Amazon Income","2026-03",,,"125.00",,,');
+    expect(csv).toContain('"Income","Total for Income","TOTAL",,,,"125.00",,');
+    expect(csv).toContain('"Net Profit","","TOTAL",,,,,,"95.00"');
     expect(csv).toContain('"Income","Amazon Income:Online Sales","2026-03","100.00"');
-    expect(csv).toContain('"Income","Total for Amazon Income:Online Sales","2026-03","125.00"');
-    expect(csv).toContain('"COGS","Total for Cost of goods sold:Storage","2026-03","30.00"');
-    expect(csv).toContain('"Gross Profit","","2026-03","95.00"');
+    expect(csv).toContain('"Income","Total for Amazon Income:Online Sales","2026-03",,"125.00"');
+    expect(csv).toContain('"COGS","Total for Cost of goods sold:Storage","2026-03",,"30.00"');
+    expect(csv).toContain('"Gross Profit","","2026-03",,,,,"95.00"');
     const printHtml = app.exportReportPrintHtml(report);
     expect(printHtml).toContain('Total for Online Sales');
     expect(printHtml).toContain('class="subtotal"');

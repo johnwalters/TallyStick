@@ -1257,7 +1257,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
         const before = structuredClone(transaction);
         transaction.state = 'POSTED';
         transaction.postedAtUtc = nowUtc();
-        transaction.modifiedAtUtc = nowUtc();
+        transaction.modifiedAtUtc = transaction.postedAtUtc;
         this.record('POST_TRANSACTION', 'Transaction', transaction.id, before, transaction, undefined, correlationId);
       });
       return structuredClone(transactions);
@@ -1291,7 +1291,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
       this.validateTransaction(transaction, true);
       transaction.state = 'POSTED';
       transaction.postedAtUtc = nowUtc();
-      transaction.modifiedAtUtc = nowUtc();
+      transaction.modifiedAtUtc = transaction.postedAtUtc;
       this.record('POST_TRANSACTION', 'Transaction', transaction.id, before, transaction, transaction.rationale);
       return structuredClone(transaction);
     });
@@ -1326,7 +1326,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
         this.validateTransaction(transaction, true);
         transaction.state = 'POSTED';
         transaction.postedAtUtc = nowUtc();
-        transaction.modifiedAtUtc = nowUtc();
+        transaction.modifiedAtUtc = transaction.postedAtUtc;
         this.record('POST_TRANSACTION', 'Transaction', transaction.id, before, transaction, transaction.rationale, correlationId);
       });
       return transactions.map(({ transaction }) => structuredClone(transaction));
@@ -1528,12 +1528,22 @@ export class DefaultAccountingApplication implements AccountingApplication {
   getExceptions(startDate: string, endDate: string): ExceptionItem[] {
     this.validateDateRange(startDate, endDate);
     const result: ExceptionItem[] = [];
+    // Older postings used two clock reads. Only an edit to an already posted
+    // transaction counts, even if the edit shares the posting timestamp.
+    const edits = new Set(['UPDATE_TRANSACTION', 'CATEGORIZE_TRANSACTION', 'SPLIT_TRANSACTION', 'ACCEPT_CATEGORY_SUGGESTION']);
+    const editedIds = new Set<string>();
+    for (const event of this.repository.audit) {
+      if (event.entityType !== 'Transaction') continue;
+      const before = event.before as Partial<Transaction> | undefined;
+      if (event.operation === 'CORRECT_POSTED_AMOUNT' || (before?.state === 'POSTED' && edits.has(event.operation))) {
+        editedIds.add(event.entityId);
+      }
+    }
     for (const transaction of this.repository.transactions.values()) {
       if (transaction.postingDate < startDate || transaction.postingDate > endDate) continue;
       if (transaction.state === 'PENDING') result.push({ transactionId: transaction.id, kind: 'PENDING', message: 'Transaction is still pending review.' });
       if (transaction.state === 'PENDING' && transaction.splits.length === 0) result.push({ transactionId: transaction.id, kind: 'UNRESOLVED', message: 'Transaction has no accounting category or split.' });
-      const editedAudit = this.repository.audit.some(event => event.entityType === 'Transaction' && event.entityId === transaction.id && ['UPDATE_TRANSACTION', 'CORRECT_POSTED_AMOUNT'].includes(event.operation));
-      if ((transaction.postedAtUtc && transaction.modifiedAtUtc > transaction.postedAtUtc) || editedAudit) result.push({ transactionId: transaction.id, kind: 'EDITED_AFTER_POSTING', message: 'Posted transaction was edited after posting.' });
+      if (editedIds.has(transaction.id)) result.push({ transactionId: transaction.id, kind: 'EDITED_AFTER_POSTING', message: 'Posted transaction was edited after posting.' });
     }
     for (const batch of this.repository.batches.values()) {
       if (batch.warningCount > 0 && (!batch.committedAtUtc || batch.committedAtUtc.slice(0, 10) >= startDate && batch.committedAtUtc.slice(0, 10) <= endDate)) result.push({ batchId: batch.id, kind: 'PARSE_WARNING', message: `${batch.warningCount} import warning(s) require review.` });
@@ -1916,18 +1926,27 @@ export class DefaultAccountingApplication implements AccountingApplication {
 
   exportReportCsv(report: ProfitLossReport, disclosure?: ReportExportDisclosure): string {
     const periods = this.reportDisplayPeriods(report);
+    const rows = this.reportExportRows(report).filter(row => row.showAmounts);
+    const lastColumn = rows[rows.length - 1].amountColumn;
+    const headers = ['Amount USD'];
+    for (let level = 1; level < lastColumn; level++) headers.push(`Subtotal ${level} USD`);
+    headers.push('Net Profit USD');
     const lines = [
       ['Report', 'Profit and Loss'].map(value => this.csv(value)).join(','),
       ['From', report.startDate].map(value => this.csv(value)).join(','),
       ['Through', report.endDate].map(value => this.csv(value)).join(','),
       ['Grouping', report.grouping].map(value => this.csv(value)).join(','),
       '',
-      'Section,Category,Period,Amount USD',
+      ['Section', 'Category', 'Period', ...headers].join(','),
     ];
-    this.reportExportRows(report).filter(row => row.showAmounts).forEach(row => {
-      periods.forEach(period => lines.push([row.section, row.category, period, this.decimalAmount(row.values[period] ?? 0n)].map(value => this.csv(value)).join(',')));
-      lines.push([row.section, row.category, 'TOTAL', this.decimalAmount(row.totalMinor)].map(value => this.csv(value)).join(','));
-    });
+    for (const row of rows) {
+      const append = (period: string, amount: bigint) => {
+        const cells = headers.map((_, index) => index === row.amountColumn ? this.csv(this.decimalAmount(amount)) : '');
+        lines.push([this.csv(row.section), this.csv(row.category), this.csv(period), ...cells].join(','));
+      };
+      for (const period of periods) append(period, row.values[period] ?? 0n);
+      append('TOTAL', row.totalMinor);
+    }
     if (disclosure) lines.push('', ...this.reportDisclosureRows(disclosure).map(row => row.map(value => this.csv(value)).join(',')));
     return lines.join('\n');
   }
@@ -2010,24 +2029,41 @@ export class DefaultAccountingApplication implements AccountingApplication {
     return report.grouping === 'YEAR' && report.periods.length === 1 ? [] : report.periods;
   }
 
-  private reportExportRows(report: ProfitLossReport): Array<{ label: string; section: string; category: string; values: Record<string, bigint>; totalMinor: bigint; kind: 'GROUP' | 'ACCOUNT' | 'SUBTOTAL' | 'SYNTHETIC'; depth: number; showAmounts: boolean }> {
-    type ExportRow = { label: string; section: string; category: string; values: Record<string, bigint>; totalMinor: bigint; kind: 'GROUP' | 'ACCOUNT' | 'SUBTOTAL' | 'SYNTHETIC'; depth: number; showAmounts: boolean };
+  private reportExportRows(report: ProfitLossReport) {
+    type ExportRow = {
+      label: string;
+      section: string;
+      category: string;
+      values: Record<string, bigint>;
+      totalMinor: bigint;
+      kind: 'GROUP' | 'ACCOUNT' | 'SUBTOTAL' | 'SYNTHETIC';
+      depth: number;
+      amountColumn: number;
+      showAmounts: boolean;
+    };
     const result: ExportRow[] = [];
-    const addAccount = (cell: ProfitLossCell, section: ProfitLossCell, depth: number): void => {
+    // A total sits just beyond its widest contributing branch. Direct activity
+    // on a parent account stays in the ordinary amount column.
+    const addAccount = (cell: ProfitLossCell, section: ProfitLossCell, depth: number): number => {
       const path = this.chartAccountPath(cell.key) || cell.label;
       if (!cell.children.length) {
-        result.push({ label: cell.label, section: section.label, category: path, values: cell.values, totalMinor: cell.totalMinor, kind: 'ACCOUNT', depth, showAmounts: true });
-        return;
+        result.push({ label: cell.label, section: section.label, category: path, values: cell.values, totalMinor: cell.totalMinor, kind: 'ACCOUNT', depth, amountColumn: 0, showAmounts: true });
+        return 0;
       }
       const hasDirectActivity = (cell.directTotalMinor ?? 0n) !== 0n || Object.values(cell.directValues ?? {}).some(value => value !== 0n);
-      result.push({ label: cell.label, section: section.label, category: path, values: cell.directValues ?? {}, totalMinor: cell.directTotalMinor ?? 0n, kind: 'GROUP', depth, showAmounts: hasDirectActivity });
-      cell.children.forEach(child => addAccount(child, section, depth + 1));
-      result.push({ label: `Total for ${cell.label}`, section: section.label, category: `Total for ${path}`, values: cell.values, totalMinor: cell.totalMinor, kind: 'SUBTOTAL', depth, showAmounts: true });
+      result.push({ label: cell.label, section: section.label, category: path, values: cell.directValues ?? {}, totalMinor: cell.directTotalMinor ?? 0n, kind: 'GROUP', depth, amountColumn: 0, showAmounts: hasDirectActivity });
+      let amountColumn = 1;
+      for (const child of cell.children) amountColumn = Math.max(amountColumn, addAccount(child, section, depth + 1) + 1);
+      result.push({ label: `Total for ${cell.label}`, section: section.label, category: `Total for ${path}`, values: cell.values, totalMinor: cell.totalMinor, kind: 'SUBTOTAL', depth, amountColumn, showAmounts: true });
+      return amountColumn;
     };
+    let netColumn = 1;
     report.sections.forEach(section => {
-      result.push({ label: section.label, section: section.label, category: '', values: {}, totalMinor: 0n, kind: 'GROUP', depth: 0, showAmounts: false });
-      section.children.forEach(child => addAccount(child, section, 1));
-      result.push({ label: `Total for ${section.label}`, section: section.label, category: `Total for ${section.label}`, values: section.values, totalMinor: section.totalMinor, kind: 'SUBTOTAL', depth: 0, showAmounts: true });
+      result.push({ label: section.label, section: section.label, category: '', values: {}, totalMinor: 0n, kind: 'GROUP', depth: 0, amountColumn: 0, showAmounts: false });
+      let amountColumn = 1;
+      for (const child of section.children) amountColumn = Math.max(amountColumn, addAccount(child, section, 1) + 1);
+      netColumn = Math.max(netColumn, amountColumn + 1);
+      result.push({ label: `Total for ${section.label}`, section: section.label, category: `Total for ${section.label}`, values: section.values, totalMinor: section.totalMinor, kind: 'SUBTOTAL', depth: 0, amountColumn, showAmounts: true });
       if (section.key === 'COGS') {
         result.push({
           label: 'Gross Profit',
@@ -2036,9 +2072,11 @@ export class DefaultAccountingApplication implements AccountingApplication {
           values: Object.fromEntries(report.periods.map(period => [period, this.reportSectionValue(report, 'INCOME', period) - this.reportSectionValue(report, 'COGS', period)])),
           totalMinor: this.reportSectionValue(report, 'INCOME') - this.reportSectionValue(report, 'COGS'),
           kind: 'SYNTHETIC',
+          amountColumn: netColumn,
           depth: 0,
           showAmounts: true,
         });
+        netColumn++;
       }
     });
     result.push({
@@ -2048,6 +2086,7 @@ export class DefaultAccountingApplication implements AccountingApplication {
       values: Object.fromEntries(report.periods.map(period => [period, this.netProfitForPeriod(report, period)])),
       totalMinor: report.netProfitMinor,
       kind: 'SYNTHETIC',
+      amountColumn: netColumn,
       depth: 0,
       showAmounts: true,
     });

@@ -1,0 +1,102 @@
+<div class="toolbar">
+  @for (f of layouts; track f){<button
+    type="button"
+    [class.on]="form===f"
+    [attr.aria-pressed]="form===f"
+    (click)="choose(f)"
+  >
+    {{titles[f]}}</button
+  >}
+  <span class="spacer"></span>
+  <button type="button" (click)="export('csv')">CSV</button>
+  <button type="button" (click)="export('xlsx')">Excel</button>
+  <button type="button" (click)="print()">Print / Save PDF</button>
+</div>
+@if(model.business){
+<div class="inventory">
+  <label
+    >Beginning inventory
+    <input inputmode="decimal" placeholder="USD" [(ngModel)]="pref.opening" (ngModelChange)="update()"
+  /></label>
+  <label
+    >Ending inventory
+    <input inputmode="decimal" placeholder="USD" [(ngModel)]="pref.closing" (ngModelChange)="update()"
+  /></label>
+  <span class="hint">Shared by the three business worksheets for these dates.</span>
+</div>
+@if(!valid){
+<p class="warn">
+  Enter nonnegative amounts with up to two decimals and no separators. Invalid values are ignored and not saved.
+</p>
+} } @if(error){
+<p role="alert" class="warn">{{error}}</p>
+}
+<details>
+  <summary>Account mapping · {{titles[form]}}</summary>
+  <p>
+    Review the suggested line for each account. Each selection is saved on this device for this book and form.
+    Amounts show signed P/L impact. Reset restores the suggestion.
+  </p>
+  <div class="search">
+    <input type="search" placeholder="Find account" aria-label="Find account" [(ngModel)]="search" /><select
+      aria-label="Show accounts"
+      [(ngModel)]="filter"
+    >
+      <option value="active">With activity</option>
+      <option value="missing">Unmapped with activity</option>
+      <option value="all">All accounts</option>
+    </select>
+  </div>
+  <div class="mapping">
+    @for(a of visible; track a.id){
+    <div class="maprow">
+      <span>{{a.name}}</span><b>{{money(a.value)}}</b>
+      <select [attr.aria-label]="'Line for '+a.name" [ngModel]="a.code" (ngModelChange)="update(a.id,$event)">
+        <option value="">Unmapped</option>
+        @for(o of model.options;track o.code){
+        <option [value]="o.code">{{o.code==='skip'?'':o.code+' · '}}{{o.label}}</option>
+        }
+      </select>
+      <button type="button" [disabled]="pref.map[a.id]===undefined" (click)="update(a.id)">Reset</button>
+    </div>
+    }@empty{
+    <p>No matching accounts.</p>
+    }
+  </div>
+</details>
+<p class="hint">
+  Click an amount to see its posted entries. Subtotals with inventory inputs show only the posted component.
+</p>
+<article class="paper" #paper>
+  <div class="mast">
+    <strong>{{titles[form]}}</strong><b>{{names[form]}}</b
+    ><span>{{model.result.label}}<br /><b>{{money(model.result.value)}}</b></span>
+  </div>
+  <p>{{caption}}</p>
+  <small>{{note}}</small>
+  @for(msg of model.warnings;track msg){
+  <p class="warn">{{msg}}</p>
+  } @for(part of model.sections;track $index){
+  <h3>{{part.title}}</h3>
+  <div [class.cols]="part.split">
+    @for(group of part.split?[part.rows.slice(0,part.split),part.rows.slice(part.split)]:[part.rows];track
+    $index){
+    <div>
+      @for(row of group;track $index){
+      <div class="line" [class.total]="row.total">
+        <b>{{row.code}}</b><span>{{row.label}}</span>
+        <button
+          type="button"
+          [disabled]="!row.ids.length"
+          [attr.aria-label]="row.label+' '+money(row.value)"
+          (click)="drill(row)"
+        >
+          {{money(row.value)}}
+        </button>
+      </div>
+      }
+    </div>
+    }
+  </div>
+  }
+</article>

@@ -418,6 +418,13 @@ footer { margin-top: 26px; color: #9aa49e; font-size: 11px; }
 .detail-filters { align-items: flex-end; margin-bottom: 12px; }
 .detail-filters .search-box { flex: 1 1 260px; }
 .detail-table { min-width: 1050px; }
+.detail-date { position: relative; }
+.detail-clip {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 6px;
+  display: grid; place-items: center; background: transparent; color: #256353; cursor: pointer;
+  &:hover, &:focus-visible { background: #e1efe8; color: #143b33; }
+}
 .detail-table td:nth-child(3), .detail-table td:nth-child(5), .detail-table td:nth-child(7) { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detail-table td small { display: block; margin-top: 3px; color: #829088; }
 .detail-table .sort-header { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-weight: inherit; letter-spacing: inherit; text-transform: inherit; }
